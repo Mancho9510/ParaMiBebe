@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { handleApiError } from '@/lib/api-helpers';
+import { isAdminAuthenticated, unauthorizedResponse } from '@/lib/auth';
+import { deleteGift, updateGift } from '@/lib/db';
+import { giftPatchSchema } from '@/lib/validators';
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    if (!(await isAdminAuthenticated())) {
+      return unauthorizedResponse();
+    }
+    const { id } = await context.params;
+    const body = await request.json();
+    const parsed = giftPatchSchema.parse(body);
+    const gift = await updateGift(id, parsed);
+    return NextResponse.json({ gift });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    if (!(await isAdminAuthenticated())) {
+      return unauthorizedResponse();
+    }
+    const { id } = await context.params;
+    await deleteGift(id);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

@@ -1,0 +1,21 @@
+# Dependencias y build
+node_modules/
+.next/
+out/
+dist/
+coverage/
+
+# Variables de entorno y secretos
+.env
+.env.local
+.env.*.local
+
+# Base de datos local de desarrollo
+.data/
+
+# Archivos de sistema y logs
+.DS_Store
+*.log
+npm-debug.log*
+next-env.d.ts
+tsconfig.tsbuildinfo

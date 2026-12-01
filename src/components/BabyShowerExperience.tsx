@@ -1,0 +1,153 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Cloud, Lock, Sparkles } from 'lucide-react';
+import type { PublicBootstrapPayload } from '@/lib/types';
+import { CloudTransition } from './CloudTransition';
+import { LullabyPlayer } from './LullabyPlayer';
+import { RsvpWizard } from './RsvpWizard';
+import { StorybookIntro } from './StorybookIntro';
+import { WatercolorCloudsBackdrop } from './WatercolorCloudsBackdrop';
+
+interface BabyShowerExperienceProps {
+  initialData: PublicBootstrapPayload;
+}
+
+const INTRO_SEEN_KEY = 'gabriel_intro_seen_v1';
+
+export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
+  initialData,
+}) => {
+  const [data, setData] = useState<PublicBootstrapPayload>(initialData);
+  const [phase, setPhase] = useState<'intro' | 'form'>('intro');
+  const [transitionActive, setTransitionActive] = useState(false);
+  const [alreadySeen, setAlreadySeen] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(INTRO_SEEN_KEY) === '1') {
+        setAlreadySeen(true);
+      }
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    try {
+      const query = data.group?.slug
+        ? `?grupo=${encodeURIComponent(data.group.slug)}`
+        : '';
+      const res = await fetch(`/api/public/bootstrap${query}`, { cache: 'no-store' });
+      if (res.ok) {
+        const nextData = (await res.json()) as PublicBootstrapPayload;
+        setData(nextData);
+      }
+    } catch {
+      // Mantener datos actuales si falla el refresco
+    }
+  }, [data.group?.slug]);
+
+  const markIntroSeen = () => {
+    try {
+      window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+      setAlreadySeen(true);
+    } catch {
+      // Ignorar
+    }
+  };
+
+  const handleStartWithCloudTransition = () => {
+    markIntroSeen();
+    setTransitionActive(true);
+    window.setTimeout(() => {
+      setPhase('form');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 450);
+    window.setTimeout(() => {
+      setTransitionActive(false);
+    }, 1050);
+  };
+
+  const handleSkipIntro = () => {
+    markIntroSeen();
+    setPhase('form');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <main className="relative min-h-[100dvh] flex flex-col">
+      <WatercolorCloudsBackdrop />
+      <LullabyPlayer />
+      <CloudTransition active={transitionActive} />
+
+      <div className="flex-1">
+        {phase === 'intro' ? (
+          <StorybookIntro
+            settings={data.settings}
+            group={data.group}
+            alreadySeen={alreadySeen}
+            onStartConfirm={handleStartWithCloudTransition}
+            onSkipToForm={handleSkipIntro}
+          />
+        ) : (
+          <div className="px-4 pt-16 pb-12 sm:pt-20">
+            <RsvpWizard
+              initialData={data}
+              onRefreshData={refreshBootstrap}
+              onBackToIntro={() => setPhase('intro')}
+            />
+          </div>
+        )}
+
+        {/* Muro de Deseos en las Nubes (solo mensajes aprobados explícitamente, sin PII) */}
+        {data.wishes.length > 0 && (
+          <section className="max-w-4xl mx-auto px-4 pb-12 pt-4">
+            <div className="text-center mb-6">
+              <h2 className="font-storybook text-3xl sm:text-4xl font-bold text-[#23394d] flex items-center justify-center gap-2">
+                <Sparkles className="w-5 h-5 text-[#d8a35d]" />
+                <span>Muro de Deseos en las Nubes</span>
+              </h2>
+              <p className="text-sm text-[#4e677d] mt-1">
+                Palabras llenas de bendición que esperan a {data.settings.babyName}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {data.wishes.map((wish) => (
+                <article
+                  key={wish.id}
+                  className="watercolor-card p-5 flex flex-col justify-between bg-white/90"
+                >
+                  <p className="text-sm text-[#23394d] leading-relaxed italic">
+                    &ldquo;{wish.message}&rdquo;
+                  </p>
+                  <div className="mt-4 pt-3 border-t border-sky-100 flex items-center gap-2 text-xs font-bold text-[#3d7fb4]">
+                    <Cloud className="w-4 h-4 text-[#85bbe6]" />
+                    <span>{wish.displayAlias}</span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* Pie discreto con acceso privado para Germán y Diana */}
+      <footer className="py-6 px-4 text-center text-xs text-[#6c8499] flex flex-wrap items-center justify-center gap-3">
+        <span>
+          Con amor para {data.settings.babyName} · {data.settings.parentsNames}
+        </span>
+        <span aria-hidden="true">·</span>
+        <Link
+          href="/admin"
+          className="inline-flex items-center gap-1 font-bold text-[#4e677d] hover:text-[#23394d] transition-colors"
+        >
+          <Lock className="w-3 h-3" />
+          <span>Panel de papás</span>
+        </Link>
+      </footer>
+    </main>
+  );
+};

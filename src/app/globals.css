@@ -202,7 +202,7 @@ body {
     transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(0, -8px, 0);
+    transform: translate3d(0, -5px, 0);
   }
 }
 
@@ -236,7 +236,7 @@ body {
 }
 
 .animate-gentle-bob {
-  animation: gentleBob 4.2s ease-in-out infinite;
+  animation: gentleBob 5.4s ease-in-out infinite;
 }
 
 .animate-twinkle {

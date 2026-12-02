@@ -86,16 +86,16 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
     }
 
     let rafId = 0;
-    const grainCount = isSelected ? 34 : 14;
+    const grainCount = isSelected ? 26 : 11;
     const colors = ['#d8a35d', '#e9c68a', '#74b3e3', '#5a9fd4'];
 
     const createGrain = (startRandomY: boolean): SandGrain => ({
       x: 16 + Math.random() * (canvas.width - 32),
-      y: startRandomY ? Math.random() * canvas.height : -6 - Math.random() * 24,
-      vy: (isSelected ? 1.25 : 0.7) + Math.random() * 0.95,
-      vx: (Math.random() - 0.5) * 0.35,
-      radius: 1.5 + Math.random() * 2.2,
-      alpha: 0.55 + Math.random() * 0.4,
+      y: startRandomY ? Math.random() * canvas.height : -6 - Math.random() * 28,
+      vy: (isSelected ? 0.52 : 0.42) + Math.random() * 0.34,
+      vx: (Math.random() - 0.5) * 0.22,
+      radius: 1.2 + Math.random() * 1.4,
+      alpha: 0.42 + Math.random() * 0.38,
       color: colors[Math.floor(Math.random() * colors.length)],
     });
 
@@ -103,17 +103,19 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
 
     const render = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const fillLineY = canvas.height * (1 - previewPercent / 100);
+      const fillLineY = Math.max(18, canvas.height * (1 - previewPercent / 100));
 
       for (let i = 0; i < grains.length; i += 1) {
         const g = grains[i];
         g.x += g.vx;
         g.y += g.vy;
 
-        if (g.y >= Math.max(14, fillLineY)) {
+        if (g.y >= fillLineY) {
           grains[i] = createGrain(false);
         } else {
-          ctx.globalAlpha = g.alpha;
+          const topFade = Math.min(1, Math.max(0, (g.y + 4) / 22));
+          const bottomFade = Math.min(1, Math.max(0, (fillLineY - g.y) / 18));
+          ctx.globalAlpha = g.alpha * topFade * bottomFade;
           ctx.fillStyle = g.color;
           ctx.beginPath();
           ctx.arc(g.x, g.y, g.radius, 0, Math.PI * 2);
@@ -189,7 +191,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
 
           {/* Capa superior a color revelada proporcionalmente desde abajo */}
           <div
-            className="absolute inset-0 transition-[clip-path] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]"
+            className="absolute inset-0 transition-[clip-path] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
             style={{
               clipPath: `inset(${100 - previewPercent}% 0 0 0)`,
             }}
@@ -210,7 +212,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
           >
             {previewPercent > 0 && previewPercent < 100 && (
               <div
-                className="absolute inset-x-0 h-[3px] bg-gradient-to-r from-[#e9c68a] via-[#d8a35d] to-[#5a9fd4] transition-[bottom] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] shadow-[0_0_10px_rgba(216,163,93,0.9)]"
+                className="absolute inset-x-0 h-[3px] bg-gradient-to-r from-[#e9c68a] via-[#d8a35d] to-[#5a9fd4] transition-[bottom] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-[0_0_10px_rgba(216,163,93,0.85)]"
                 style={{ bottom: `${previewPercent}%` }}
               />
             )}

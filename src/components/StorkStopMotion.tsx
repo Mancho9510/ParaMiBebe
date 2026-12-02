@@ -1,18 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-
-const STORK_FRAMES = [
-  '/illustrations/stork-frame-1.png', // Alas arriba
-  '/illustrations/stork-frame-2.png', // Alas horizontales (mid-stroke)
-  '/illustrations/stork-frame-3.png', // Alas abajo (down-stroke)
-  '/illustrations/stork-frame-4.png', // Planeo suave
-];
-
-// Secuencia orgánica de aleteo + planeo breve
-const WING_SEQUENCE = [0, 1, 2, 1, 0, 3, 3];
-const BOB_Y = [-4, 1, 5, 1, -3, -1, -2];
-const PITCH_DEG = [-1.5, 0.5, 2.2, 0.4, -1.2, -0.5, -0.8];
+import React from 'react';
+import { motion } from 'framer-motion';
 
 interface StorkStopMotionProps {
   activeFlight?: boolean;
@@ -23,58 +12,58 @@ export const StorkStopMotion: React.FC<StorkStopMotionProps> = ({
   activeFlight = true,
   className = '',
 }) => {
-  const [seqIndex, setSeqIndex] = useState(0);
-
-  // Precargar los 4 fotogramas transparentes para evitar parpadeo
-  useEffect(() => {
-    STORK_FRAMES.forEach((src) => {
-      const img = new window.Image();
-      img.src = src;
-    });
-  }, []);
-
-  useEffect(() => {
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
-
-    const intervalMs = activeFlight ? 210 : 320;
-    const id = window.setInterval(() => {
-      setSeqIndex((prev) => (prev + 1) % WING_SEQUENCE.length);
-    }, intervalMs);
-
-    return () => window.clearInterval(id);
-  }, [activeFlight]);
-
-  const frameIdx = WING_SEQUENCE[seqIndex];
-  const bobY = BOB_Y[seqIndex];
-  const pitch = PITCH_DEG[seqIndex];
-
   return (
-    <div
-      className={`relative select-none pointer-events-none ${className}`}
-      style={{
-        transform: `translate3d(0, ${bobY}px, 0) rotate(${pitch}deg)`,
-        transition: 'transform 180ms cubic-bezier(0.23, 1, 0.32, 1)',
-      }}
-    >
-      {STORK_FRAMES.map((src, idx) => (
+    <div className={`relative select-none pointer-events-none ${className}`}>
+      {/* Estrellitas doradas con parpadeo sutil acompañando el vuelo */}
+      <motion.svg
+        viewBox="0 0 24 24"
+        animate={{ opacity: [0.25, 0.85, 0.25], scale: [0.92, 1.08, 0.92] }}
+        transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+        className="absolute top-[12%] left-[10%] w-4 h-4 text-[#d8a35d]"
+        fill="currentColor"
+      >
+        <path d="M12 2l2.4 6.2L21 10.6l-6.6 2.4L12 19.2l-2.4-6.2L3 10.6l6.6-2.4L12 2z" />
+      </motion.svg>
+
+      <motion.svg
+        viewBox="0 0 24 24"
+        animate={{ opacity: [0.3, 0.85, 0.3], scale: [0.9, 1.1, 0.9] }}
+        transition={{ duration: 4.1, delay: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+        className="absolute top-[20%] right-[8%] w-3.5 h-3.5 text-[#d8a35d]"
+        fill="currentColor"
+      >
+        <path d="M12 2l2.4 6.2L21 10.6l-6.6 2.4L12 19.2l-2.4-6.2L3 10.6l6.6-2.4L12 2z" />
+      </motion.svg>
+
+      <motion.svg
+        viewBox="0 0 24 24"
+        animate={{ opacity: [0.2, 0.75, 0.2], scale: [0.94, 1.06, 0.94] }}
+        transition={{ duration: 3.8, delay: 0.6, repeat: Infinity, ease: 'easeInOut' }}
+        className="absolute bottom-[16%] left-[22%] w-3 h-3 text-[#74b3e3]"
+        fill="currentColor"
+      >
+        <path d="M12 2l2.4 6.2L21 10.6l-6.6 2.4L12 19.2l-2.4-6.2L3 10.6l6.6-2.4L12 2z" />
+      </motion.svg>
+
+      {/* Vuelo y planeo continuo 60fps sin saltos entre imágenes */}
+      <motion.div
+        animate={{
+          y: activeFlight ? [0, -8, 0] : [0, -6, 0],
+          rotate: [-1.1, 1.1, -1.1],
+          scale: [1, 1.015, 1],
+        }}
+        transition={{
+          y: { duration: activeFlight ? 4.4 : 5.2, repeat: Infinity, ease: 'easeInOut' },
+          rotate: { duration: 6.4, repeat: Infinity, ease: 'easeInOut' },
+          scale: { duration: 5.8, repeat: Infinity, ease: 'easeInOut' },
+        }}
+      >
         <img
-          key={src}
-          src={src}
-          alt={
-            idx === 0
-              ? 'Cigüeña acuarela en vuelo trayendo al bebé Gabriel Eduardo'
-              : ''
-          }
-          aria-hidden={idx !== 0}
-          className={`w-full h-auto ${
-            idx === 0 ? 'relative' : 'absolute inset-0'
-          } ${idx === frameIdx ? 'opacity-100' : 'opacity-0'}`}
-          style={{
-            transition: 'opacity 65ms linear',
-          }}
+          src="/illustrations/stork-frame-1.png"
+          alt="Cigüeña acuarela en vuelo trayendo al bebé Gabriel Eduardo"
+          className="w-full h-auto"
         />
-      ))}
+      </motion.div>
     </div>
   );
 };

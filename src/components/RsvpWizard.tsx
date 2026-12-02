@@ -388,7 +388,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         <div className="relative pt-16 pb-2 px-4 sm:px-8">
           <motion.div
             animate={{ left: `calc(${babyProgressPercent}% - 38px)` }}
-            transition={{ type: 'spring', stiffness: 120, damping: 18 }}
+            transition={{ type: 'spring', stiffness: 75, damping: 22 }}
             className="absolute top-0 w-[76px] h-[60px] pointer-events-none z-10"
             style={{
               left: `calc(${babyProgressPercent}% - 38px)`,

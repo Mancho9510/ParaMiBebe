@@ -12,7 +12,6 @@ interface CloudTransitionProps {
 const CURTAIN_CLOUDS: {
   id: string;
   src: string;
-  side: 'left' | 'right';
   top: string;
   width: string;
   closedX: string;
@@ -22,7 +21,6 @@ const CURTAIN_CLOUDS: {
   {
     id: 'cl-top',
     src: '/illustrations/cloud-fluffy-1.png',
-    side: 'left',
     top: '-6%',
     width: '78vw',
     closedX: '-12vw',
@@ -32,7 +30,6 @@ const CURTAIN_CLOUDS: {
   {
     id: 'cr-top',
     src: '/illustrations/cloud-fluffy-2.png',
-    side: 'right',
     top: '2%',
     width: '82vw',
     closedX: '28vw',
@@ -42,7 +39,6 @@ const CURTAIN_CLOUDS: {
   {
     id: 'cl-mid',
     src: '/illustrations/cloud-fluffy-2.png',
-    side: 'left',
     top: '26%',
     width: '88vw',
     closedX: '-8vw',
@@ -52,7 +48,6 @@ const CURTAIN_CLOUDS: {
   {
     id: 'cr-mid',
     src: '/illustrations/cloud-fluffy-1.png',
-    side: 'right',
     top: '28%',
     width: '84vw',
     closedX: '22vw',
@@ -62,7 +57,6 @@ const CURTAIN_CLOUDS: {
   {
     id: 'cl-low',
     src: '/illustrations/cloud-fluffy-3.png',
-    side: 'left',
     top: '56%',
     width: '82vw',
     closedX: '-10vw',
@@ -72,7 +66,6 @@ const CURTAIN_CLOUDS: {
   {
     id: 'cr-low',
     src: '/illustrations/cloud-fluffy-2.png',
-    side: 'right',
     top: '58%',
     width: '86vw',
     closedX: '20vw',
@@ -82,7 +75,6 @@ const CURTAIN_CLOUDS: {
   {
     id: 'cl-bot',
     src: '/illustrations/cloud-fluffy-1.png',
-    side: 'left',
     top: '76%',
     width: '80vw',
     closedX: '6vw',
@@ -100,36 +92,43 @@ export const CloudTransition: React.FC<CloudTransitionProps> = ({ phase }) => {
         <motion.div
           aria-hidden="true"
           initial={{ opacity: 0 }}
-          animate={{ opacity: phase === 'closing' ? 1 : 0 }}
+          animate={{ opacity: phase === 'closing' ? 0.96 : 0 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: phase === 'closing' ? 0.34 : 0.44, ease: [0.23, 1, 0.32, 1] }}
+          transition={{
+            duration: phase === 'closing' ? 0.52 : 0.64,
+            ease: [0.22, 1, 0.36, 1],
+          }}
           className="fixed inset-0 z-50 pointer-events-none overflow-hidden"
         >
-          {/* Velo de cielo suave al cerrarse */}
+          {/* Velo de cielo suave con ligero desenfoque para fundir sin cortes */}
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: phase === 'closing' ? 0.92 : 0 }}
-            transition={{ duration: 0.36 }}
+            animate={{ opacity: phase === 'closing' ? 0.94 : 0 }}
+            transition={{
+              duration: phase === 'closing' ? 0.48 : 0.58,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+            style={{ filter: 'blur(1px)' }}
             className="absolute inset-0 bg-gradient-to-b from-[#e4f2fc] via-[#f4fafe] to-[#dceefb]"
           />
 
-          {/* Cortina real de nubes acuarela cerrándose y volviendo a abrirse */}
+          {/* Cortina real de nubes acuarela cerrándose y volviendo a abrirse suavemente */}
           {CURTAIN_CLOUDS.map((cloud) => (
             <motion.img
               key={cloud.id}
               src={cloud.src}
               alt=""
-              initial={{ x: cloud.openX, scale: 0.96 }}
+              initial={{ x: cloud.openX, scale: 0.98 }}
               animate={{
                 x: phase === 'closing' ? cloud.closedX : cloud.openX,
-                scale: phase === 'closing' ? 1.12 : 0.98,
+                scale: phase === 'closing' ? 1.08 : 0.98,
               }}
               transition={{
-                duration: phase === 'closing' ? 0.42 : 0.48,
+                duration: phase === 'closing' ? 0.52 : 0.64,
                 delay: cloud.delay,
-                ease: phase === 'closing' ? [0.23, 1, 0.32, 1] : [0.32, 0.72, 0, 1],
+                ease: [0.22, 1, 0.36, 1],
               }}
-              className="absolute left-0 h-auto max-w-none select-none drop-shadow-[0_14px_28px_rgba(90,159,212,0.22)]"
+              className="absolute left-0 h-auto max-w-none select-none drop-shadow-[0_14px_28px_rgba(90,159,212,0.18)]"
               style={{
                 top: cloud.top,
                 width: cloud.width,

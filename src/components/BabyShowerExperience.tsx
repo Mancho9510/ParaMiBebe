@@ -80,14 +80,17 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
 
       const t1 = window.setTimeout(() => {
         onMidpoint();
-        setCurtainPhase('opening');
-      }, 420);
+      }, 560);
 
       const t2 = window.setTimeout(() => {
-        setCurtainPhase('idle');
-      }, 920);
+        setCurtainPhase('opening');
+      }, 620);
 
-      timersRef.current.push(t1, t2);
+      const t3 = window.setTimeout(() => {
+        setCurtainPhase('idle');
+      }, 1220);
+
+      timersRef.current.push(t1, t2, t3);
     },
     [curtainPhase],
   );

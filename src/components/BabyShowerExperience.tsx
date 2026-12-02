@@ -119,12 +119,18 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
   };
 
   return (
-    <main className="relative min-h-[100dvh] flex flex-col">
+    <main
+      className={`relative flex flex-col ${
+        phase === 'intro'
+          ? 'min-h-[100dvh] md:h-[100dvh] md:overflow-hidden'
+          : 'min-h-[100dvh]'
+      }`}
+    >
       <WatercolorCloudsBackdrop />
       <LullabyPlayer />
       <CloudTransition phase={curtainPhase} />
 
-      <div className="flex-1">
+      <div className={`flex-1 flex flex-col ${phase === 'intro' ? 'min-h-0' : ''}`}>
         {phase === 'intro' ? (
           <StorybookIntro
             settings={data.settings}
@@ -145,9 +151,13 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
           </div>
         )}
 
-        {/* Muro de Deseos en las Nubes (solo mensajes aprobados explícitamente, sin PII) */}
+        {/* Muro de Deseos en las Nubes: en móvil o dentro del flujo del formulario para no generar scroll en PC */}
         {data.wishes.length > 0 && (
-          <section className="max-w-4xl mx-auto px-4 pb-12 pt-4">
+          <section
+            className={`max-w-4xl mx-auto px-4 pb-10 pt-4 w-full ${
+              phase === 'intro' ? 'md:hidden' : ''
+            }`}
+          >
             <div className="text-center mb-6">
               <h2 className="font-storybook text-3xl sm:text-4xl font-bold text-[#23394d] flex items-center justify-center gap-2">
                 <Sparkles className="w-5 h-5 text-[#d8a35d]" />
@@ -178,8 +188,12 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
         )}
       </div>
 
-      {/* Pie discreto con acceso privado para Germán y Diana */}
-      <footer className="py-6 px-4 text-center text-xs text-[#6c8499] flex flex-wrap items-center justify-center gap-3">
+      {/* Pie compacto en intro para mantener 0 scroll en PC */}
+      <footer
+        className={`px-4 text-center text-xs text-[#6c8499] flex flex-wrap items-center justify-center gap-3 shrink-0 ${
+          phase === 'intro' ? 'py-3 md:py-2.5' : 'py-6'
+        }`}
+      >
         <span>
           Con amor para {data.settings.babyName} · {data.settings.parentsNames}
         </span>

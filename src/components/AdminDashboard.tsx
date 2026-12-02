@@ -37,12 +37,12 @@ interface AdminDashboardProps {
 type AdminTab = 'guests' | 'gifts' | 'groups' | 'settings';
 
 const PRESET_ILLUSTRATIONS = [
-  { label: 'Coche Clásico', value: '/illustrations/gift-stroller.jpg' },
-  { label: 'Cuna Colecho', value: '/illustrations/gift-crib.jpg' },
-  { label: 'Silla de Carro', value: '/illustrations/gift-carseat.jpg' },
-  { label: 'Canasta / Kit', value: '/illustrations/gift-nursery-kit.jpg' },
-  { label: 'Bebé en Nube', value: '/illustrations/baby-cloud.jpg' },
-  { label: 'Cigüeña', value: '/illustrations/stork-baby.jpg' },
+  { label: 'Coche Clásico', value: '/illustrations/gift-stroller.png' },
+  { label: 'Cuna Colecho', value: '/illustrations/gift-crib.png' },
+  { label: 'Silla de Carro', value: '/illustrations/gift-carseat.png' },
+  { label: 'Canasta / Kit', value: '/illustrations/gift-nursery-kit.png' },
+  { label: 'Bebé en Nube', value: '/illustrations/baby-cloud.png' },
+  { label: 'Cigüeña', value: '/illustrations/stork-frame-1.png' },
 ];
 
 const DELIVERY_LABELS: Record<string, string> = {
@@ -72,7 +72,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [giftDescription, setGiftDescription] = useState('');
   const [giftCategory, setGiftCategory] = useState<GiftCategory>('communal');
   const [giftTargetAmount, setGiftTargetAmount] = useState('500000');
-  const [giftImageUrl, setGiftImageUrl] = useState('/illustrations/gift-stroller.jpg');
+  const [giftImageUrl, setGiftImageUrl] = useState('/illustrations/gift-stroller.png');
   const [giftReferenceUrl, setGiftReferenceUrl] = useState('');
   const [giftSortOrder, setGiftSortOrder] = useState('1');
 
@@ -253,7 +253,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGiftDescription('');
     setGiftCategory('communal');
     setGiftTargetAmount('500000');
-    setGiftImageUrl('/illustrations/gift-stroller.jpg');
+    setGiftImageUrl('/illustrations/gift-stroller.png');
     setGiftReferenceUrl('');
     setGiftSortOrder(String((data?.gifts.length ?? 0) + 1));
   };

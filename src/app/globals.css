@@ -160,7 +160,25 @@ body {
   box-shadow: 0 0 0 4px rgba(90, 159, 212, 0.16);
 }
 
-/* Nubes flotantes de fondo */
+/* Nubes flotantes de fondo — flujo continuo de lado a lado (compositor-only translate3d) */
+@keyframes cloudCrossRight {
+  0% {
+    transform: translate3d(-38vw, 0, 0);
+  }
+  100% {
+    transform: translate3d(118vw, 0, 0);
+  }
+}
+
+@keyframes cloudCrossLeft {
+  0% {
+    transform: translate3d(118vw, 0, 0);
+  }
+  100% {
+    transform: translate3d(-38vw, 0, 0);
+  }
+}
+
 @keyframes cloudDriftSlow {
   0%, 100% {
     transform: translate3d(0, 0, 0);
@@ -197,6 +215,16 @@ body {
     opacity: 0.95;
     transform: scale(1.08);
   }
+}
+
+.animate-cloud-cross-right {
+  animation: cloudCrossRight linear infinite;
+  will-change: transform;
+}
+
+.animate-cloud-cross-left {
+  animation: cloudCrossLeft linear infinite;
+  will-change: transform;
 }
 
 .animate-cloud-slow {

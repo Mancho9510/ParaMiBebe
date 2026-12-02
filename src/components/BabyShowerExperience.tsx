@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Cloud, Lock, Sparkles } from 'lucide-react';
 import type { PublicBootstrapPayload } from '@/lib/types';
-import { CloudTransition } from './CloudTransition';
+import { CloudTransition, type CloudCurtainPhase } from './CloudTransition';
 import { LullabyPlayer } from './LullabyPlayer';
 import { RsvpWizard } from './RsvpWizard';
 import { StorybookIntro } from './StorybookIntro';
@@ -21,8 +21,10 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
 }) => {
   const [data, setData] = useState<PublicBootstrapPayload>(initialData);
   const [phase, setPhase] = useState<'intro' | 'form'>('intro');
-  const [transitionActive, setTransitionActive] = useState(false);
+  const [curtainPhase, setCurtainPhase] = useState<CloudCurtainPhase>('idle');
   const [alreadySeen, setAlreadySeen] = useState(false);
+
+  const timersRef = useRef<number[]>([]);
 
   useEffect(() => {
     try {
@@ -32,6 +34,9 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
     } catch {
       // Ignorar si localStorage no está disponible
     }
+    return () => {
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+    };
   }, []);
 
   const refreshBootstrap = useCallback(async () => {
@@ -58,29 +63,63 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
     }
   };
 
+  const runCloudCurtain = useCallback(
+    (onMidpoint: () => void) => {
+      if (curtainPhase !== 'idle') return;
+
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReduced) {
+        onMidpoint();
+        return;
+      }
+
+      setCurtainPhase('closing');
+
+      const t1 = window.setTimeout(() => {
+        onMidpoint();
+        setCurtainPhase('opening');
+      }, 420);
+
+      const t2 = window.setTimeout(() => {
+        setCurtainPhase('idle');
+      }, 920);
+
+      timersRef.current.push(t1, t2);
+    },
+    [curtainPhase],
+  );
+
   const handleStartWithCloudTransition = () => {
     markIntroSeen();
-    setTransitionActive(true);
-    window.setTimeout(() => {
+    runCloudCurtain(() => {
       setPhase('form');
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 450);
-    window.setTimeout(() => {
-      setTransitionActive(false);
-    }, 1050);
+    });
   };
 
   const handleSkipIntro = () => {
     markIntroSeen();
-    setPhase('form');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    runCloudCurtain(() => {
+      setPhase('form');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
+
+  const handleBackToIntro = () => {
+    runCloudCurtain(() => {
+      setPhase('intro');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
   };
 
   return (
     <main className="relative min-h-[100dvh] flex flex-col">
       <WatercolorCloudsBackdrop />
       <LullabyPlayer />
-      <CloudTransition active={transitionActive} />
+      <CloudTransition phase={curtainPhase} />
 
       <div className="flex-1">
         {phase === 'intro' ? (
@@ -95,8 +134,10 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
           <div className="px-4 pt-16 pb-12 sm:pt-20">
             <RsvpWizard
               initialData={data}
+              isTransitioning={curtainPhase !== 'idle'}
+              onCloudTransition={runCloudCurtain}
               onRefreshData={refreshBootstrap}
-              onBackToIntro={() => setPhase('intro')}
+              onBackToIntro={handleBackToIntro}
             />
           </div>
         )}

@@ -72,7 +72,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
   const previewPercent = Math.min(100, Math.round((previewTotal / safeTarget) * 100));
   const basePercent = gift.progressPercent;
 
-  // Animación en canvas de granitos de arena dorados y celestes cayendo sobre la zona pintada
+  // Granitos de arena dorados y celestes cayendo dentro de la silueta del regalo
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -86,16 +86,16 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
     }
 
     let rafId = 0;
-    const grainCount = isSelected ? 28 : 12;
+    const grainCount = isSelected ? 34 : 14;
     const colors = ['#d8a35d', '#e9c68a', '#74b3e3', '#5a9fd4'];
 
     const createGrain = (startRandomY: boolean): SandGrain => ({
-      x: 20 + Math.random() * (canvas.width - 40),
+      x: 16 + Math.random() * (canvas.width - 32),
       y: startRandomY ? Math.random() * canvas.height : -6 - Math.random() * 24,
-      vy: (isSelected ? 1.15 : 0.65) + Math.random() * 0.9,
-      vx: (Math.random() - 0.5) * 0.3,
-      radius: 1.4 + Math.random() * 2.1,
-      alpha: 0.45 + Math.random() * 0.45,
+      vy: (isSelected ? 1.25 : 0.7) + Math.random() * 0.95,
+      vx: (Math.random() - 0.5) * 0.35,
+      radius: 1.5 + Math.random() * 2.2,
+      alpha: 0.55 + Math.random() * 0.4,
       color: colors[Math.floor(Math.random() * colors.length)],
     });
 
@@ -110,8 +110,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
         g.x += g.vx;
         g.y += g.vy;
 
-        // Cuando el granito alcanza el nivel de llenado, brilla brevemente y reinicia arriba
-        if (g.y >= Math.max(16, fillLineY)) {
+        if (g.y >= Math.max(14, fillLineY)) {
           grains[i] = createGrain(false);
         } else {
           ctx.globalAlpha = g.alpha;
@@ -148,16 +147,27 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
         ? 'Un familiar o amigo ya aportó su granito de arena ✨ ¿Te gustaría ayudar también?'
         : 'Varios familiares y amigos ya sumaron su granito de arena ✨ ¿Te gustaría ayudar también?';
 
+  const silhouetteMaskStyle: React.CSSProperties = {
+    WebkitMaskImage: `url(${gift.imageUrl})`,
+    maskImage: `url(${gift.imageUrl})`,
+    WebkitMaskSize: 'contain',
+    maskSize: 'contain',
+    WebkitMaskRepeat: 'no-repeat',
+    maskRepeat: 'no-repeat',
+    WebkitMaskPosition: 'center',
+    maskPosition: 'center',
+  };
+
   return (
     <div
-      className={`watercolor-card p-4 sm:p-5 transition-[border-color,box-shadow,transform] duration-200 ${
+      className={`watercolor-card p-5 sm:p-6 transition-[border-color,box-shadow,transform] duration-200 ${
         isSelected
           ? 'border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25 shadow-[0_18px_40px_-14px_rgba(61,127,180,0.3)]'
           : 'hover:border-[#5a9fd4]/45'
       }`}
     >
-      <div className="flex flex-col sm:flex-row gap-4 items-center sm:items-start">
-        {/* Imagen pintándose con granitos de arena de abajo hacia arriba */}
+      <div className="flex flex-col sm:flex-row gap-5 items-center sm:items-start">
+        {/* Regalo protagonista más grande, 100% sin fondo y con línea de llenado SOLO sobre su silueta */}
         <div
           onClick={() => onSelectGift(gift.id)}
           role="button"
@@ -168,16 +178,16 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
               onSelectGift(gift.id);
             }
           }}
-          className="relative w-44 h-44 sm:w-40 sm:h-40 shrink-0 rounded-2xl bg-white/95 border border-sky-100 overflow-hidden cursor-pointer select-none"
+          className="relative w-56 h-56 sm:w-64 sm:h-64 shrink-0 cursor-pointer select-none"
         >
-          {/* Capa base: boceto suave sin pintar */}
+          {/* Capa base: silueta transparente en boceto suave sin pintar */}
           <img
             src={gift.imageUrl}
             alt={gift.title}
-            className="w-full h-full object-contain p-2 grayscale opacity-30 sepia-[0.22]"
+            className="w-full h-full object-contain grayscale opacity-28 sepia-[0.25]"
           />
 
-          {/* Capa superior a color revelada proporcionalmente con clip-path */}
+          {/* Capa superior a color revelada proporcionalmente desde abajo */}
           <div
             className="absolute inset-0 transition-[clip-path] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]"
             style={{
@@ -188,28 +198,33 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
               src={gift.imageUrl}
               alt=""
               aria-hidden="true"
-              className="w-full h-full object-contain p-2"
+              className="w-full h-full object-contain"
             />
           </div>
 
-          {/* Línea brillante suave de nivel de arena */}
-          {previewPercent > 0 && previewPercent < 100 && (
-            <div
-              className="absolute inset-x-3 h-[2px] rounded-full bg-gradient-to-r from-[#e9c68a] via-[#d8a35d] to-[#93c4e8] transition-[bottom] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] shadow-[0_0_8px_rgba(216,163,93,0.75)]"
-              style={{ bottom: `${previewPercent}%` }}
+          {/* Línea de llenado y granitos enmascarados EXCLUSIVAMENTE a la silueta del regalo */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={silhouetteMaskStyle}
+          >
+            {previewPercent > 0 && previewPercent < 100 && (
+              <div
+                className="absolute inset-x-0 h-[3px] bg-gradient-to-r from-[#e9c68a] via-[#d8a35d] to-[#5a9fd4] transition-[bottom] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] shadow-[0_0_10px_rgba(216,163,93,0.9)]"
+                style={{ bottom: `${previewPercent}%` }}
+              />
+            )}
+
+            <canvas
+              ref={canvasRef}
+              width={256}
+              height={256}
+              className="w-full h-full"
             />
-          )}
+          </div>
 
-          {/* Canvas de granitos de arena cayendo */}
-          <canvas
-            ref={canvasRef}
-            width={180}
-            height={180}
-            className="pointer-events-none absolute inset-0 w-full h-full"
-          />
-
-          {/* Porcentaje flotante */}
-          <span className="absolute bottom-2 right-2 px-2.5 py-0.5 rounded-full bg-white/95 border border-sky-200 text-xs font-bold text-[#23394d] tabular-nums shadow-sm">
+          {/* Porcentaje flotante discreto */}
+          <span className="absolute -bottom-1 right-2 px-3 py-1 rounded-full bg-white/95 border border-sky-200/80 text-xs font-bold text-[#23394d] tabular-nums shadow-sm">
             {previewPercent}% pintado
           </span>
         </div>
@@ -218,7 +233,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
         <div className="flex-1 w-full text-left">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h4 className="font-storybook text-2xl font-bold text-[#23394d] leading-tight">
+              <h4 className="font-storybook text-2xl sm:text-3xl font-bold text-[#23394d] leading-tight">
                 {gift.title}
               </h4>
               <p className="text-sm text-[#4e677d] mt-1 leading-relaxed">
@@ -231,7 +246,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
           </div>
 
           {/* Barra de progreso de granitos */}
-          <div className="mt-3">
+          <div className="mt-3.5">
             <div className="h-3 w-full rounded-full bg-sky-100/80 overflow-hidden relative">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#85bbe6] to-[#5a9fd4] transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]"
@@ -271,7 +286,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
             <span>{communalMessage}</span>
           </p>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="mt-3.5 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onSelectGift(gift.id)}
@@ -308,10 +323,10 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
 
       {/* Configurador del aporte al seleccionar este regalo */}
       {isSelected && (
-        <div className="mt-4 pt-4 border-t border-sky-100 space-y-4">
+        <div className="mt-5 pt-4 border-t border-sky-100 space-y-4">
           <div>
             <p className="text-xs sm:text-sm font-bold text-[#23394d] mb-2">
-              1. Elige con cuánto deseas aportar (verás cómo se pinta la imagen arriba):
+              1. Elige con cuánto deseas aportar (verás cómo se pinta el regalo arriba):
             </p>
             <div className="flex flex-wrap gap-2">
               {PRESET_AMOUNTS.map((preset) => {

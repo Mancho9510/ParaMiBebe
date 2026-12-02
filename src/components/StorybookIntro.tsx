@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { Calendar, Cloud, Heart, MapPin, SkipForward, Sparkles } from 'lucide-react';
 import { formatEventDate } from '@/lib/format';
 import type { PublicEventSettings, PublicGroupGreeting } from '@/lib/types';
+import { StorkStopMotion } from './StorkStopMotion';
 
 interface StorybookIntroProps {
   settings: PublicEventSettings;
@@ -42,6 +43,12 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
   const [countdown, setCountdown] = useState<CountdownParts | null>(() =>
     getCountdown(settings.eventDate),
   );
+  const [activeFlight, setActiveFlight] = useState(true);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setActiveFlight(false), 3200);
+    return () => window.clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     if (!settings.eventDate) return;
@@ -71,21 +78,36 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
   }, [settings]);
 
   return (
-    <section className="relative min-h-[100dvh] flex flex-col items-center justify-center px-4 py-12 sm:py-16 overflow-hidden">
-      {/* Cortina inicial de nubes que se abre suave */}
-      <motion.div
+    <section className="relative min-h-[100dvh] flex flex-col items-center justify-center px-4 py-12 sm:py-14 overflow-hidden">
+      {/* Acto 1: Nubes frontales reales abriéndose para dar paso a la escena */}
+      <motion.img
+        src="/illustrations/cloud-fluffy-1.png"
+        alt=""
         aria-hidden="true"
-        initial={{ x: 0, opacity: 0.95 }}
-        animate={{ x: '-105%', opacity: 0 }}
-        transition={{ duration: 1.25, ease: [0.23, 1, 0.32, 1] }}
-        className="pointer-events-none fixed inset-y-0 left-0 w-1/2 z-30 bg-gradient-to-r from-[#eef6fc] via-[#f9fcff] to-transparent"
+        initial={{ x: '-4vw', opacity: 0.96, scale: 1.08 }}
+        animate={{ x: '-58vw', opacity: 0.35, scale: 0.96 }}
+        transition={{ duration: 1.9, delay: 0.25, ease: [0.23, 1, 0.32, 1] }}
+        className="pointer-events-none fixed top-[14%] left-0 w-[70vw] sm:w-[46vw] h-auto z-20 select-none"
       />
-      <motion.div
+      <motion.img
+        src="/illustrations/cloud-fluffy-2.png"
+        alt=""
         aria-hidden="true"
-        initial={{ x: 0, opacity: 0.95 }}
-        animate={{ x: '105%', opacity: 0 }}
-        transition={{ duration: 1.25, ease: [0.23, 1, 0.32, 1] }}
-        className="pointer-events-none fixed inset-y-0 right-0 w-1/2 z-30 bg-gradient-to-l from-[#eef6fc] via-[#f9fcff] to-transparent"
+        initial={{ x: '4vw', opacity: 0.96, scale: 1.08 }}
+        animate={{ x: '62vw', opacity: 0.35, scale: 0.96 }}
+        transition={{ duration: 2.0, delay: 0.3, ease: [0.23, 1, 0.32, 1] }}
+        className="pointer-events-none fixed top-[22%] right-0 w-[74vw] sm:w-[48vw] h-auto z-20 select-none"
+      />
+
+      {/* Nube intermedia que la cigüeña atraviesa durante el vuelo */}
+      <motion.img
+        src="/illustrations/cloud-fluffy-3.png"
+        alt=""
+        aria-hidden="true"
+        initial={{ x: '-26vw', y: '-4vh', opacity: 0.88, scale: 0.9 }}
+        animate={{ x: '24vw', y: '2vh', opacity: 0, scale: 1.05 }}
+        transition={{ duration: 2.6, delay: 0.55, ease: [0.4, 0, 0.2, 1] }}
+        className="pointer-events-none absolute top-[18%] left-[12%] w-52 sm:w-72 h-auto z-20 select-none"
       />
 
       <div className="w-full max-w-2xl mx-auto text-center relative z-10 flex flex-col items-center">
@@ -94,8 +116,8 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.25, ease: [0.23, 1, 0.32, 1] }}
-            className="mb-4 px-5 py-2.5 rounded-2xl bg-white/85 border border-sky-200/80 shadow-[0_8px_22px_-12px_rgba(35,57,77,0.2)] max-w-lg"
+            transition={{ duration: 0.6, delay: 2.15, ease: [0.23, 1, 0.32, 1] }}
+            className="mb-3 px-5 py-2.5 rounded-2xl bg-white/85 border border-sky-200/80 shadow-[0_8px_22px_-12px_rgba(35,57,77,0.2)] max-w-lg"
           >
             <p className="text-sm font-bold text-[#3d7fb4] flex items-center justify-center gap-1.5">
               <Heart className="w-4 h-4 fill-[#5a9fd4]/25 text-[#5a9fd4]" />
@@ -107,50 +129,47 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           </motion.div>
         )}
 
-        {/* Escena de la cigüeña volando con el bebé */}
-        <div className="relative w-full max-w-[340px] sm:max-w-[400px] mx-auto my-1">
-          {/* Nube suave detrás de la cigüeña */}
+        {/* Acto 2: Cigüeña Stop-Motion atravesando nubes y acercándose hacia las letras */}
+        <div className="relative w-full max-w-[330px] sm:max-w-[430px] mx-auto my-1">
           <motion.div
-            initial={{ opacity: 0, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.8, delay: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            className="absolute inset-x-8 bottom-3 h-24 rounded-full bg-white/80 blur-xl -z-10"
-          />
-
-          <motion.div
-            initial={{ opacity: 0, x: -90, y: -26, rotate: -4, scale: 0.94 }}
-            animate={{ opacity: 1, x: 0, y: 0, rotate: 0, scale: 1 }}
+            initial={{ opacity: 0, x: '-55vw', y: '-12vh', scale: 0.52, rotate: -6 }}
+            animate={{ opacity: 1, x: 0, y: 0, scale: 1, rotate: 0 }}
             transition={{
-              duration: 1.25,
-              delay: 0.35,
+              duration: 2.35,
+              delay: 0.45,
               ease: [0.23, 1, 0.32, 1],
             }}
-            className="relative"
+            className="relative z-10"
           >
-            <div className="animate-gentle-bob">
-              <img
-                src="/illustrations/stork-baby.jpg"
-                alt="Cigüeña tierna en acuarela cargando al bebé Gabriel Eduardo"
-                className="w-full h-auto mx-auto mix-blend-multiply select-none pointer-events-none"
-              />
-            </div>
+            <StorkStopMotion activeFlight={activeFlight} className="w-full" />
           </motion.div>
+
+          {/* Nube acuarela suave debajo mientras llega la cigüeña */}
+          <motion.img
+            src="/illustrations/cloud-fluffy-2.png"
+            alt=""
+            aria-hidden="true"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 0.85, scale: 1 }}
+            transition={{ duration: 1.2, delay: 1.5, ease: [0.23, 1, 0.32, 1] }}
+            className="pointer-events-none mx-auto -mt-8 w-64 sm:w-80 h-auto opacity-80 select-none"
+          />
         </div>
 
-        {/* Texto progresivo en el fondo */}
+        {/* Acto 3: Las letras nacen al llegar la cigüeña */}
         <motion.p
-          initial={{ opacity: 0, y: 14 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, delay: 0.9, ease: [0.23, 1, 0.32, 1] }}
-          className="text-base sm:text-lg font-medium text-[#4e677d] max-w-xl leading-relaxed px-2 mt-1"
+          transition={{ duration: 0.75, delay: 2.1, ease: [0.23, 1, 0.32, 1] }}
+          className="text-base sm:text-lg font-medium text-[#4e677d] max-w-xl leading-relaxed px-2 -mt-2"
         >
           {settings.invitationPhrase}
         </motion.p>
 
         <motion.h1
-          initial={{ opacity: 0, y: 16, scale: 0.97 }}
+          initial={{ opacity: 0, y: 18, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.85, delay: 1.15, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ duration: 0.85, delay: 2.35, ease: [0.23, 1, 0.32, 1] }}
           className="font-storybook text-4xl sm:text-6xl font-bold text-[#23394d] tracking-[-0.02em] leading-[1.08] mt-3"
         >
           {settings.babyName}
@@ -159,7 +178,7 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.65, delay: 1.4, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ duration: 0.65, delay: 2.6, ease: [0.23, 1, 0.32, 1] }}
           className="mt-3 flex flex-col items-center gap-1"
         >
           <span className="text-xs sm:text-sm font-semibold text-[#6c8499]">
@@ -170,11 +189,11 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           </span>
         </motion.div>
 
-        {/* Tarjeta de Fecha y Lugar (por definir o confirmada) */}
+        {/* Acto 4: Tarjeta de Fecha y Lugar */}
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.65, delay: 1.65, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ duration: 0.65, delay: 2.85, ease: [0.23, 1, 0.32, 1] }}
           className="watercolor-card mt-6 px-5 py-4 w-full max-w-lg text-left sm:text-center"
         >
           {formattedDate ? (
@@ -246,11 +265,11 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           )}
         </motion.div>
 
-        {/* Botón protagonista final de la intro */}
+        {/* Botón protagonista final + Saltar siempre accesible */}
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.65, delay: 1.9, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ duration: 0.6, delay: 3.05, ease: [0.23, 1, 0.32, 1] }}
           className="mt-7 flex flex-col items-center gap-3 w-full"
         >
           <button
@@ -261,20 +280,20 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
             <Sparkles className="w-5 h-5" />
             <span>Confirmar Asistencia</span>
           </button>
-
-          <button
-            type="button"
-            onClick={onSkipToForm}
-            className="min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold text-[#4e677d] hover:text-[#23394d] hover:bg-white/60 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <SkipForward className="w-3.5 h-3.5" />
-            <span>
-              {alreadySeen
-                ? 'Ya vi la presentación · Ir directo al formulario'
-                : 'Saltar presentación'}
-            </span>
-          </button>
         </motion.div>
+
+        <button
+          type="button"
+          onClick={onSkipToForm}
+          className="mt-2 min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold text-[#4e677d] hover:text-[#23394d] hover:bg-white/60 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <SkipForward className="w-3.5 h-3.5" />
+          <span>
+            {alreadySeen
+              ? 'Ya vi la presentación · Ir directo al formulario'
+              : 'Saltar presentación'}
+          </span>
+        </button>
       </div>
     </section>
   );

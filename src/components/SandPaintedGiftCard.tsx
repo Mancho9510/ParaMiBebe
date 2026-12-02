@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from 'react';
 import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { formatCop } from '@/lib/format';
 import type { DeliveryMethod, PublicGift } from '@/lib/types';
+import { ToyBottleIcon, ToyStackingRingsIcon } from './BabyToyIcons';
 
 interface SandPaintedGiftCardProps {
   gift: PublicGift;
@@ -300,11 +301,15 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
             >
               {isSelected ? (
                 <>
-                  <Check className="w-4 h-4" />
+                  <ToyStackingRingsIcon tone="light" className="w-4 h-4 shrink-0" />
                   <span>Aportaré mi granito aquí</span>
+                  <Check className="w-4 h-4 shrink-0" />
                 </>
               ) : (
-                <span>Sumar mi granito de arena</span>
+                <>
+                  <ToyStackingRingsIcon className="w-4 h-4 shrink-0" />
+                  <span>Sumar mi granito de arena</span>
+                </>
               )}
             </button>
 
@@ -354,19 +359,24 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
               <label className="block text-xs font-semibold text-[#4e677d] mb-1">
                 O escribe otro monto en pesos (COP):
               </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={10000}
-                step={5000}
-                value={contributionAmount || ''}
-                onChange={(e) => {
-                  const val = parseInt(e.target.value, 10);
-                  onChangeAmount(Number.isFinite(val) ? Math.max(0, val) : 0);
-                }}
-                placeholder="Ej: 80000"
-                className="cloud-input tabular-nums"
-              />
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                  <ToyBottleIcon className="w-5 h-5" />
+                </span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={10000}
+                  step={5000}
+                  value={contributionAmount || ''}
+                  onChange={(e) => {
+                    const val = parseInt(e.target.value, 10);
+                    onChangeAmount(Number.isFinite(val) ? Math.max(0, val) : 0);
+                  }}
+                  placeholder="Ej: 80000"
+                  className="cloud-input cloud-input-toy tabular-nums"
+                />
+              </div>
             </div>
           </div>
 

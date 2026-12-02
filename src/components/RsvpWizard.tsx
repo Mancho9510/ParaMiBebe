@@ -27,6 +27,15 @@ import type {
   GiftMode,
   PublicBootstrapPayload,
 } from '@/lib/types';
+import {
+  ToyBlockIcon,
+  ToyBottleIcon,
+  ToyMoonStarIcon,
+  ToyPacifierIcon,
+  ToyRattleIcon,
+  ToyRockingHorseIcon,
+  ToyStackingRingsIcon,
+} from './BabyToyIcons';
 import { SandPaintedGiftCard } from './SandPaintedGiftCard';
 
 interface RsvpWizardProps {
@@ -485,15 +494,20 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               >
                 Nombre completo *
               </label>
-              <input
-                id="guestName"
-                type="text"
-                required
-                value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Ej: Laura Camila Benítez o Familia Gómez"
-                className="cloud-input"
-              />
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                  <ToyBlockIcon className="w-5 h-5" />
+                </span>
+                <input
+                  id="guestName"
+                  type="text"
+                  required
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="Ej: Laura Camila Benítez o Familia Gómez"
+                  className="cloud-input cloud-input-toy"
+                />
+              </div>
             </div>
 
             <div>
@@ -503,16 +517,21 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               >
                 Teléfono / WhatsApp *
               </label>
-              <input
-                id="guestPhone"
-                type="tel"
-                inputMode="tel"
-                required
-                value={guestPhone}
-                onChange={(e) => setGuestPhone(e.target.value)}
-                placeholder="Ej: 310 555 1234"
-                className="cloud-input tabular-nums"
-              />
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                  <ToyRattleIcon className="w-5 h-5" />
+                </span>
+                <input
+                  id="guestPhone"
+                  type="tel"
+                  inputMode="tel"
+                  required
+                  value={guestPhone}
+                  onChange={(e) => setGuestPhone(e.target.value)}
+                  placeholder="Ej: 310 555 1234"
+                  className="cloud-input cloud-input-toy tabular-nums"
+                />
+              </div>
             </div>
 
             <div className="p-3.5 rounded-2xl bg-[#f5faf7] border border-[#5e9e88]/25 flex items-start gap-2.5 text-xs text-[#3b6657]">
@@ -546,7 +565,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 }`}
               >
                 <p className="text-base font-bold text-[#23394d] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#5a9fd4]" />
+                  <ToyRattleIcon className="w-5 h-5 shrink-0" />
                   <span>¡Sí, allí estaremos!</span>
                 </p>
                 <p className="text-xs text-[#4e677d] mt-1">
@@ -564,7 +583,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 }`}
               >
                 <p className="text-base font-bold text-[#23394d] flex items-center gap-2">
-                  <Heart className="w-4 h-4 text-[#d8a35d]" />
+                  <ToyMoonStarIcon className="w-5 h-5 shrink-0" />
                   <span>No podré asistir</span>
                 </p>
                 <p className="text-xs text-[#4e677d] mt-1">
@@ -646,14 +665,19 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   >
                     Nombres de tus acompañantes (opcional)
                   </label>
-                  <input
-                    id="companionsNotes"
-                    type="text"
-                    value={companionsNotes}
-                    onChange={(e) => setCompanionsNotes(e.target.value)}
-                    placeholder="Ej: Carlos y Sofi"
-                    className="cloud-input"
-                  />
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                      <ToyStackingRingsIcon className="w-5 h-5" />
+                    </span>
+                    <input
+                      id="companionsNotes"
+                      type="text"
+                      value={companionsNotes}
+                      onChange={(e) => setCompanionsNotes(e.target.value)}
+                      placeholder="Ej: Carlos y Sofi"
+                      className="cloud-input cloud-input-toy"
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -673,13 +697,34 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
-                { id: 'communal' as GiftMode, label: 'Regalo Comunitario', sub: 'Granito de arena' },
-                { id: 'individual' as GiftMode, label: 'Regalo Individual', sub: 'Lista sugerida' },
-                { id: 'envelope' as GiftMode, label: 'Lluvia de Sobres', sub: 'Aporte libre' },
-                { id: 'other' as GiftMode, label: 'Otro / Solo ir', sub: 'Detalle propio' },
+                {
+                  id: 'communal' as GiftMode,
+                  label: 'Regalo Comunitario',
+                  sub: 'Granito de arena',
+                  Icon: ToyStackingRingsIcon,
+                },
+                {
+                  id: 'individual' as GiftMode,
+                  label: 'Regalo Individual',
+                  sub: 'Lista sugerida',
+                  Icon: ToyBlockIcon,
+                },
+                {
+                  id: 'envelope' as GiftMode,
+                  label: 'Lluvia de Sobres',
+                  sub: 'Aporte libre',
+                  Icon: ToyBottleIcon,
+                },
+                {
+                  id: 'other' as GiftMode,
+                  label: 'Otro / Solo ir',
+                  sub: 'Detalle propio',
+                  Icon: ToyRockingHorseIcon,
+                },
               ].map((tab) => {
                 const active =
                   giftMode === tab.id || (tab.id === 'other' && giftMode === 'none');
+                const Icon = tab.Icon;
                 return (
                   <button
                     key={tab.id}
@@ -689,13 +734,16 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       setGiftMode(tab.id);
                       setSelectedGiftId(null);
                     }}
-                    className={`min-h-[54px] p-2.5 rounded-2xl border text-center transition-all cursor-pointer active:scale-[0.97] ${
+                    className={`min-h-[58px] p-2.5 rounded-2xl border text-center transition-all cursor-pointer active:scale-[0.97] flex flex-col items-center justify-center ${
                       active
                         ? 'bg-[#5a9fd4] text-white border-[#5a9fd4] shadow-sm'
                         : 'bg-white text-[#23394d] border-sky-200 hover:border-[#5a9fd4]'
                     }`}
                   >
-                    <p className="text-xs sm:text-sm font-bold leading-tight">{tab.label}</p>
+                    <p className="text-xs sm:text-sm font-bold leading-tight inline-flex items-center justify-center gap-1.5">
+                      <Icon tone={active ? 'light' : 'pastel'} className="w-4 h-4 shrink-0" />
+                      <span>{tab.label}</span>
+                    </p>
                     <p
                       className={`text-[11px] mt-0.5 ${
                         active ? 'text-sky-50' : 'text-[#6c8499]'
@@ -795,12 +843,13 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                           >
                             {isSelected ? (
                               <>
-                                <Check className="w-4 h-4" />
+                                <ToyBlockIcon tone="light" className="w-4 h-4 shrink-0" />
                                 <span>Elegido por ti</span>
+                                <Check className="w-4 h-4 shrink-0" />
                               </>
                             ) : (
                               <>
-                                <Gift className="w-4 h-4 text-[#5a9fd4]" />
+                                <ToyBlockIcon className="w-4 h-4 shrink-0" />
                                 <span>Elegir este regalo</span>
                               </>
                             )}
@@ -892,14 +941,19 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     >
                       ¿Qué detalle te gustaría llevar? (opcional, puedes dejarlo en blanco si es sorpresa)
                     </label>
-                    <input
-                      id="customGiftNote"
-                      type="text"
-                      value={customGiftNote}
-                      onChange={(e) => setCustomGiftNote(e.target.value)}
-                      placeholder="Ej: Pañales etapa RN, ropita o detalle sorpresa"
-                      className="cloud-input"
-                    />
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                        <ToyRockingHorseIcon className="w-5 h-5" />
+                      </span>
+                      <input
+                        id="customGiftNote"
+                        type="text"
+                        value={customGiftNote}
+                        onChange={(e) => setCustomGiftNote(e.target.value)}
+                        placeholder="Ej: Pañales etapa RN, ropita o detalle sorpresa"
+                        className="cloud-input cloud-input-toy"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -925,14 +979,19 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               >
                 Tu mensaje o bendición (opcional)
               </label>
-              <textarea
-                id="dedicationMessage"
-                rows={4}
-                value={dedicationMessage}
-                onChange={(e) => setDedicationMessage(e.target.value)}
-                placeholder="Ej: Bienvenido Gabriel Eduardo, que Dios ilumine siempre cada uno de tus pasos..."
-                className="cloud-input !min-h-[120px] resize-y"
-              />
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3.5 top-3.5">
+                  <ToyMoonStarIcon className="w-5 h-5" />
+                </span>
+                <textarea
+                  id="dedicationMessage"
+                  rows={4}
+                  value={dedicationMessage}
+                  onChange={(e) => setDedicationMessage(e.target.value)}
+                  placeholder="Ej: Bienvenido Gabriel Eduardo, que Dios ilumine siempre cada uno de tus pasos..."
+                  className="cloud-input cloud-input-toy !min-h-[120px] resize-y"
+                />
+              </div>
             </div>
 
             {dedicationMessage.trim().length > 0 && (
@@ -960,14 +1019,19 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     >
                       Nombre o firma pública en la nubecita (opcional)
                     </label>
-                    <input
-                      id="publicDisplayAlias"
-                      type="text"
-                      value={publicDisplayAlias}
-                      onChange={(e) => setPublicDisplayAlias(e.target.value)}
-                      placeholder={`Ej: ${guestName.split(' ')[0] || 'Tía Laura'}`}
-                      className="cloud-input"
-                    />
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                        <ToyPacifierIcon className="w-5 h-5" />
+                      </span>
+                      <input
+                        id="publicDisplayAlias"
+                        type="text"
+                        value={publicDisplayAlias}
+                        onChange={(e) => setPublicDisplayAlias(e.target.value)}
+                        placeholder={`Ej: ${guestName.split(' ')[0] || 'Tía Laura'}`}
+                        className="cloud-input cloud-input-toy"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1019,6 +1083,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               className="btn-cloud-secondary text-sm"
             >
               <ArrowLeft className="w-4 h-4" />
+              <ToyPacifierIcon className="w-4 h-4 shrink-0" />
               <span>Anterior</span>
             </button>
           ) : (
@@ -1032,6 +1097,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               onClick={handleNext}
               className="btn-cloud-primary text-sm sm:text-base ml-auto"
             >
+              <ToyBlockIcon tone="light" className="w-4 h-4 shrink-0" />
               <span>Siguiente nube</span>
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -1041,8 +1107,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               disabled={submitting || isTransitioning}
               className="btn-cloud-primary text-sm sm:text-base ml-auto"
             >
-              <Sparkles className="w-4 h-4" />
+              <ToyRattleIcon tone="light" className="w-4 h-4 shrink-0" />
               <span>{submitting ? 'Guardando...' : 'Confirmar mi asistencia'}</span>
+              <Sparkles className="w-4 h-4" />
             </button>
           )}
         </div>

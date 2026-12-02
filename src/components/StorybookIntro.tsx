@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { Calendar, Cloud, Heart, MapPin, SkipForward, Sparkles } from 'lucide-react';
 import { formatEventDate } from '@/lib/format';
 import type { PublicEventSettings, PublicGroupGreeting } from '@/lib/types';
+import { ToyPacifierIcon, ToyRattleIcon } from './BabyToyIcons';
 import { StorkStopMotion } from './StorkStopMotion';
 
 interface StorybookIntroProps {
@@ -109,6 +110,63 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
         transition={{ duration: 3.1, delay: 0.85, ease: [0.22, 1, 0.36, 1] }}
         className="pointer-events-none absolute top-[18%] left-[12%] w-52 sm:w-72 h-auto z-20 select-none"
       />
+
+      {/* Figuritas infantiles de acuarela flotando en los márgenes de escritorio (0 scroll en PC) */}
+      <motion.div
+        aria-hidden="true"
+        initial={{ opacity: 0, y: 14, scale: 0.92 }}
+        animate={{ opacity: 0.94, y: 0, scale: 1 }}
+        transition={{ duration: 1.1, delay: 3.05, ease: [0.22, 1, 0.36, 1] }}
+        className="hidden lg:block pointer-events-none select-none fixed top-[16%] left-[3.5%] xl:left-[7%] w-24 xl:w-28 z-10 -rotate-6"
+      >
+        <img
+          src="/illustrations/deco-rattle.png"
+          alt=""
+          className="w-full h-auto object-contain animate-gentle-bob drop-shadow-[0_10px_18px_rgba(61,127,180,0.16)]"
+        />
+      </motion.div>
+
+      <motion.div
+        aria-hidden="true"
+        initial={{ opacity: 0, y: 14, scale: 0.92 }}
+        animate={{ opacity: 0.94, y: 0, scale: 1 }}
+        transition={{ duration: 1.1, delay: 3.25, ease: [0.22, 1, 0.36, 1] }}
+        className="hidden lg:block pointer-events-none select-none fixed bottom-[12%] left-[4.5%] xl:left-[8%] w-28 xl:w-32 z-10 rotate-3"
+      >
+        <img
+          src="/illustrations/deco-blocks.png"
+          alt=""
+          className="w-full h-auto object-contain animate-cloud-slow drop-shadow-[0_10px_18px_rgba(61,127,180,0.16)]"
+        />
+      </motion.div>
+
+      <motion.div
+        aria-hidden="true"
+        initial={{ opacity: 0, y: 14, scale: 0.92 }}
+        animate={{ opacity: 0.94, y: 0, scale: 1 }}
+        transition={{ duration: 1.1, delay: 3.15, ease: [0.22, 1, 0.36, 1] }}
+        className="hidden lg:block pointer-events-none select-none fixed top-[17%] right-[3.5%] xl:right-[7%] w-24 xl:w-28 z-10 rotate-6"
+      >
+        <img
+          src="/illustrations/deco-pacifier.png"
+          alt=""
+          className="w-full h-auto object-contain animate-cloud-reverse drop-shadow-[0_10px_18px_rgba(61,127,180,0.16)]"
+        />
+      </motion.div>
+
+      <motion.div
+        aria-hidden="true"
+        initial={{ opacity: 0, y: 14, scale: 0.92 }}
+        animate={{ opacity: 0.94, y: 0, scale: 1 }}
+        transition={{ duration: 1.1, delay: 3.4, ease: [0.22, 1, 0.36, 1] }}
+        className="hidden lg:block pointer-events-none select-none fixed bottom-[12%] right-[4.5%] xl:right-[8%] w-28 xl:w-32 z-10 -rotate-3"
+      >
+        <img
+          src="/illustrations/deco-booties.png"
+          alt=""
+          className="w-full h-auto object-contain animate-gentle-bob drop-shadow-[0_10px_18px_rgba(61,127,180,0.16)]"
+        />
+      </motion.div>
 
       <div className="w-full max-w-2xl mx-auto text-center relative z-10 flex flex-col items-center">
         {/* Saludo personalizado si viene de un enlace familiar */}
@@ -276,8 +334,9 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
             onClick={onStartConfirm}
             className="btn-cloud-primary text-base px-8 py-3 w-full sm:w-auto min-w-[250px]"
           >
-            <Sparkles className="w-5 h-5" />
+            <ToyRattleIcon tone="light" className="w-5 h-5 shrink-0" />
             <span>Confirmar Asistencia</span>
+            <Sparkles className="w-4 h-4 shrink-0" />
           </button>
         </motion.div>
 
@@ -286,6 +345,7 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           onClick={onSkipToForm}
           className="mt-1 min-h-[40px] px-4 py-1.5 rounded-full text-xs font-semibold text-[#4e677d] hover:text-[#23394d] hover:bg-white/60 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
         >
+          <ToyPacifierIcon className="w-4 h-4 shrink-0" />
           <SkipForward className="w-3.5 h-3.5" />
           <span>
             {alreadySeen

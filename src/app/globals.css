@@ -160,6 +160,10 @@ body {
   box-shadow: 0 0 0 4px rgba(90, 159, 212, 0.16);
 }
 
+.cloud-input-toy {
+  padding-left: 3rem;
+}
+
 /* Nubes flotantes de fondo — flujo continuo de lado a lado (compositor-only translate3d) */
 @keyframes cloudCrossRight {
   0% {

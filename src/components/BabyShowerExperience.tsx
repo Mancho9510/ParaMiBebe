@@ -7,6 +7,7 @@ import type { PublicBootstrapPayload } from '@/lib/types';
 import { CloudTransition, type CloudCurtainPhase } from './CloudTransition';
 import { LullabyPlayer } from './LullabyPlayer';
 import { RsvpWizard } from './RsvpWizard';
+import { StardustTrail } from './StardustTrail';
 import { StorybookIntro } from './StorybookIntro';
 import { WatercolorCloudsBackdrop } from './WatercolorCloudsBackdrop';
 
@@ -118,6 +119,14 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
     });
   };
 
+  const handleLogoClick = () => {
+    if (phase === 'form') {
+      handleBackToIntro();
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   return (
     <main
       className={`relative flex flex-col ${
@@ -127,6 +136,30 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
       }`}
     >
       <WatercolorCloudsBackdrop />
+      <StardustTrail />
+
+      {/* Logo en acuarela arriba a la izquierda, espejo armónico del botón de música */}
+      <button
+        type="button"
+        onClick={handleLogoClick}
+        aria-label={
+          phase === 'form'
+            ? 'Volver a la portada de Gabriel Eduardo'
+            : 'Inicio — Baby Shower de Gabriel Eduardo'
+        }
+        title="Baby Shower de Gabriel Eduardo"
+        className="fixed top-4 left-4 z-50 min-h-[44px] px-2.5 sm:px-3.5 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-sky-200/80 shadow-[0_8px_22px_-8px_rgba(35,57,77,0.22)] flex items-center gap-2 hover:bg-white active:scale-[0.97] transition-[transform,background-color] duration-150 cursor-pointer"
+      >
+        <img
+          src="/illustrations/logo-bebe.png"
+          alt="Logo acuarela Gabriel Eduardo"
+          className="w-8 h-8 object-contain shrink-0"
+        />
+        <span className="hidden min-[420px]:inline font-storybook text-base sm:text-lg font-bold text-[#23394d] leading-none pr-1">
+          Gabriel Eduardo
+        </span>
+      </button>
+
       <LullabyPlayer />
       <CloudTransition phase={curtainPhase} />
 

@@ -166,4 +166,23 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
     const bootstrap = await getBootstrapData();
     expect(bootstrap.settings.nequiNumber).toBe('3503443140');
   });
+
+  it('tolera archivos con UTF-8 BOM y rutas no escribibles sin romper el arranque público', async () => {
+    await fs.mkdir(tmpDir, { recursive: true });
+    const seedBootstrap = await getBootstrapData('familia-ramirez');
+    expect(seedBootstrap.group?.slug).toBe('familia-ramirez');
+
+    // Simular archivo JSON con BOM UTF-8
+    const currentRaw = await fs.readFile(tmpDbPath, 'utf8');
+    await fs.writeFile(tmpDbPath, `\uFEFF${currentRaw}`, 'utf8');
+    const bomBootstrap = await getBootstrapData();
+    expect(bomBootstrap.gifts.length).toBeGreaterThan(0);
+
+    // Simular ruta imposible/no escribible (archivo usado como directorio padre)
+    const blockerFile = path.join(tmpDir, 'blocker');
+    await fs.writeFile(blockerFile, 'x', 'utf8');
+    process.env.BABY_SHOWER_DATA_FILE = path.join(blockerFile, 'db.json');
+    const resilientBootstrap = await getBootstrapData();
+    expect(resilientBootstrap.settings.babyName).toContain('Gabriel Eduardo');
+  });
 });

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAdminPasswordConfig } from './auth';
@@ -31,20 +32,29 @@ export class ApiError extends Error {
   }
 }
 
+function getSupabaseServiceKey(): string {
+  return (
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.SUPABASE_SECRET_KEY?.trim() ||
+    ''
+  );
+}
+
 function isSupabaseConfigured(): boolean {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || '';
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+  const key = getSupabaseServiceKey();
   return (
     url.startsWith('https://') &&
     !url.includes('TU-NUEVO-PROYECTO') &&
     key.length > 20 &&
-    !key.includes('TU-SERVICE-ROLE-KEY')
+    !key.includes('TU-SERVICE-ROLE-KEY') &&
+    !key.includes('TU-SECRET-KEY-PRIVADA')
   );
 }
 
 function getSupabaseAdmin(): SupabaseClient {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL!.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
+  const key = getSupabaseServiceKey();
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -53,6 +63,9 @@ function getSupabaseAdmin(): SupabaseClient {
 function getDataFilePath(): string {
   if (process.env.BABY_SHOWER_DATA_FILE?.trim()) {
     return process.env.BABY_SHOWER_DATA_FILE.trim();
+  }
+  if (process.env.VERCEL === '1') {
+    return path.join(os.tmpdir(), 'baby-shower-db.json');
   }
   return path.join(process.cwd(), '.data', 'baby-shower-db.json');
 }
@@ -202,27 +215,46 @@ function withLocalLock<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
+let memoryFallbackState: DatabaseState | null = null;
+
 async function readLocalState(): Promise<DatabaseState> {
   const filePath = getDataFilePath();
   try {
     const raw = await fs.readFile(filePath, 'utf8');
-    return JSON.parse(raw) as DatabaseState;
+    const clean = raw.replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(clean) as DatabaseState;
+    return parsed;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
-    if (code !== 'ENOENT') throw error;
-    const seed = createInitialSeedState();
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, JSON.stringify(seed, null, 2), 'utf8');
+    if (code !== 'ENOENT') {
+      console.error('[Local DB Read Error]', error);
+      if (memoryFallbackState) return memoryFallbackState;
+      memoryFallbackState = createInitialSeedState();
+      return memoryFallbackState;
+    }
+    const seed = memoryFallbackState ?? createInitialSeedState();
+    try {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, JSON.stringify(seed, null, 2), 'utf8');
+    } catch (writeErr) {
+      console.error('[Local DB Seed Fallback]', writeErr);
+      memoryFallbackState = seed;
+    }
     return seed;
   }
 }
 
 async function writeLocalState(state: DatabaseState): Promise<void> {
   const filePath = getDataFilePath();
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fs.writeFile(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-  await fs.rename(tmpPath, filePath);
+  try {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.writeFile(tmpPath, JSON.stringify(state, null, 2), 'utf8');
+    await fs.rename(tmpPath, filePath);
+  } catch (error) {
+    console.error('[Local DB Write Fallback]', error);
+    memoryFallbackState = state;
+  }
 }
 
 // ============================================================================
@@ -343,7 +375,13 @@ async function loadDatabaseState(): Promise<DatabaseState> {
 // ============================================================================
 
 export async function getBootstrapData(groupSlug?: string | null): Promise<PublicBootstrapPayload> {
-  const state = await loadDatabaseState();
+  let state: DatabaseState;
+  try {
+    state = await loadDatabaseState();
+  } catch (error) {
+    console.error('[Bootstrap Supabase Error]', error);
+    state = createInitialSeedState();
+  }
   const normalizedSlug = groupSlug?.trim().toLowerCase() || '';
   const matchedGroup = normalizedSlug
     ? state.groups.find((g) => g.slug.toLowerCase() === normalizedSlug) ?? null

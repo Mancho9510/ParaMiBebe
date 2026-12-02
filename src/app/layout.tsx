@@ -7,10 +7,21 @@ export const viewport: Viewport = {
   themeColor: '#edf6fc',
 };
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || 'http://localhost:3000';
+function resolveSiteUrl(): URL {
+  const raw =
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    (process.env.VERCEL_URL?.trim() ? `https://${process.env.VERCEL_URL.trim()}` : '') ||
+    'http://localhost:3000';
+  const withProtocol = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    return new URL(withProtocol);
+  } catch {
+    return new URL('http://localhost:3000');
+  }
+}
 
 export const metadata: Metadata = {
-  metadataBase: new URL(siteUrl),
+  metadataBase: resolveSiteUrl(),
   title: 'Baby Shower — Gabriel Eduardo Reyes Ramírez',
   description:
     'Te invitamos al baby shower de nuestro hermoso regalo que Dios nos dio: Gabriel Eduardo Reyes Ramírez. Confirma tu asistencia y acompáñanos entre nubes.',

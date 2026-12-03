@@ -13,21 +13,46 @@ export async function generateMetadata({
   const { grupo } = await searchParams;
   const bootstrap = await getBootstrapData(grupo);
 
-  if (bootstrap.group) {
-    return {
-      title: `Invitación para ${bootstrap.group.groupName} — Baby Shower de ${bootstrap.settings.babyName}`,
-      description: bootstrap.group.customMessage,
-      openGraph: {
-        title: `Invitación especial para ${bootstrap.group.groupName} · ${bootstrap.settings.babyName}`,
-        description: bootstrap.group.customMessage,
-        images: ['/illustrations/stork-baby.jpg'],
-      },
-    };
-  }
+  const ogImageUrl = bootstrap.group
+    ? `/api/og/invitacion?grupo=${encodeURIComponent(bootstrap.group.slug)}`
+    : '/api/og/invitacion';
+
+  const title = bootstrap.group
+    ? `Invitación para ${bootstrap.group.groupName} — Baby Shower de ${bootstrap.settings.babyName}`
+    : `Baby Shower — ${bootstrap.settings.babyName}`;
+
+  const description = bootstrap.group
+    ? `${bootstrap.group.customMessage} Confirma tu asistencia aquí.`
+    : `${bootstrap.settings.invitationPhrase}. Confirma tu asistencia aquí.`;
+
+  const alt = bootstrap.group
+    ? `Invitación especial para ${bootstrap.group.groupName} al Baby Shower de ${bootstrap.settings.babyName}`
+    : `Invitación al Baby Shower de ${bootstrap.settings.babyName}`;
 
   return {
-    title: `Baby Shower — ${bootstrap.settings.babyName}`,
-    description: bootstrap.settings.invitationPhrase,
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      type: 'website',
+      locale: 'es_CO',
+      images: [
+        {
+          url: ogImageUrl,
+          width: 1200,
+          height: 630,
+          type: 'image/png',
+          alt,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [ogImageUrl],
+    },
   };
 }
 

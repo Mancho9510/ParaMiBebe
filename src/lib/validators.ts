@@ -21,6 +21,7 @@ export const rsvpSubmissionSchema = z
         message: 'Ingresa un número de WhatsApp o teléfono válido (7 a 15 dígitos).',
       }),
     attending: z.boolean(),
+    alreadyRegisteredByFamily: z.boolean().optional().default(false),
     adultsCount: z.number().int().min(0).max(15),
     childrenCount: z.number().int().min(0).max(15),
     companionsNotes: z
@@ -38,6 +39,17 @@ export const rsvpSubmissionSchema = z
     giftMode: z.enum(['communal', 'individual', 'envelope', 'other', 'none']),
     selectedGiftId: z.string().uuid().optional().nullable(),
     contributionAmount: z.number().int().min(0).max(50000000).optional().default(0),
+    overflowAllocations: z
+      .array(
+        z.object({
+          giftId: z.string().uuid(),
+          amount: z.number().int().min(1000).max(50000000),
+        }),
+      )
+      .max(10)
+      .optional()
+      .default([]),
+    overflowToEnvelope: z.number().int().min(0).max(50000000).optional().default(0),
     deliveryMethod: z
       .enum(['nequi_llave', 'in_person', 'envelope', 'buy_directly'])
       .optional()
@@ -54,7 +66,7 @@ export const rsvpSubmissionSchema = z
       .optional()
       .nullable()
       .transform((v) => (v ? cleanText(v) : null)),
-    showDedicationPublicly: z.boolean().optional().default(false),
+    showDedicationPublicly: z.boolean().optional().default(true),
     publicDisplayAlias: z
       .string()
       .max(40)
@@ -63,7 +75,7 @@ export const rsvpSubmissionSchema = z
       .transform((v) => (v ? cleanText(v) : null)),
   })
   .superRefine((data, ctx) => {
-    if (data.attending && data.adultsCount < 1) {
+    if (data.attending && !data.alreadyRegisteredByFamily && data.adultsCount < 1) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['adultsCount'],
@@ -77,12 +89,43 @@ export const rsvpSubmissionSchema = z
         message: 'Selecciona un regalo de la lista o elige otra opción.',
       });
     }
-    if (data.giftMode === 'communal' && (data.contributionAmount ?? 0) < 10000) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['contributionAmount'],
-        message: 'Para un aporte comunitario indica un valor desde $10.000 COP.',
-      });
+    if (data.giftMode === 'communal') {
+      const overflowSum = (data.overflowAllocations ?? []).reduce(
+        (sum, item) => sum + item.amount,
+        0,
+      );
+      const totalCommunal =
+        (data.contributionAmount ?? 0) + overflowSum + (data.overflowToEnvelope ?? 0);
+
+      if ((data.contributionAmount ?? 0) < 1000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributionAmount'],
+          message: 'El aporte al regalo principal debe ser de al menos $1.000 COP.',
+        });
+      }
+      if (totalCommunal < 10000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['contributionAmount'],
+          message: 'Para un aporte comunitario indica un valor total desde $10.000 COP.',
+        });
+      }
+      const seenGiftIds = new Set<string>();
+      if (data.selectedGiftId) {
+        seenGiftIds.add(data.selectedGiftId);
+      }
+      for (const alloc of data.overflowAllocations ?? []) {
+        if (seenGiftIds.has(alloc.giftId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['overflowAllocations'],
+            message: 'No repitas el mismo regalo al distribuir el sobrante.',
+          });
+          break;
+        }
+        seenGiftIds.add(alloc.giftId);
+      }
     }
     if (data.giftMode === 'communal' && !data.deliveryMethod) {
       ctx.addIssue({

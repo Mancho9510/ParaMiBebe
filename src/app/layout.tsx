@@ -10,6 +10,9 @@ export const viewport: Viewport = {
 function resolveSiteUrl(): URL {
   const raw =
     process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`
+      : '') ||
     (process.env.VERCEL_URL?.trim() ? `https://${process.env.VERCEL_URL.trim()}` : '') ||
     'http://localhost:3000';
   const withProtocol = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
@@ -33,12 +36,20 @@ export const metadata: Metadata = {
     locale: 'es_CO',
     images: [
       {
-        url: '/illustrations/stork-baby.jpg',
+        url: '/api/og/invitacion',
         width: 1200,
-        height: 900,
-        alt: 'Cigüeña trayendo a Gabriel Eduardo en acuarela',
+        height: 630,
+        type: 'image/png',
+        alt: 'Invitación al Baby Shower de Gabriel Eduardo Reyes Ramírez',
       },
     ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Baby Shower de Gabriel Eduardo Reyes Ramírez',
+    description:
+      'Te invitamos al baby shower de nuestro hermoso regalo que Dios nos dio. Confirma tu asistencia aquí.',
+    images: ['/api/og/invitacion'],
   },
 };
 

@@ -12,8 +12,10 @@ interface StorybookIntroProps {
   settings: PublicEventSettings;
   group: PublicGroupGreeting | null;
   alreadySeen: boolean;
+  wishesCount: number;
   onStartConfirm: () => void;
   onSkipToForm: () => void;
+  onOpenMural: () => void;
 }
 
 interface CountdownParts {
@@ -38,8 +40,10 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
   settings,
   group,
   alreadySeen,
+  wishesCount,
   onStartConfirm,
   onSkipToForm,
+  onOpenMural,
 }) => {
   const [countdown, setCountdown] = useState<CountdownParts | null>(() =>
     getCountdown(settings.eventDate),
@@ -340,19 +344,32 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           </button>
         </motion.div>
 
-        <button
-          type="button"
-          onClick={onSkipToForm}
-          className="mt-1 min-h-[40px] px-4 py-1.5 rounded-full text-xs font-semibold text-[#4e677d] hover:text-[#23394d] hover:bg-white/60 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <ToyPacifierIcon className="w-4 h-4 shrink-0" />
-          <SkipForward className="w-3.5 h-3.5" />
-          <span>
-            {alreadySeen
-              ? 'Ya vi la presentación · Ir directo al formulario'
-              : 'Saltar presentación'}
-          </span>
-        </button>
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onSkipToForm}
+            className="min-h-[40px] px-4 py-1.5 rounded-full text-xs font-semibold text-[#4e677d] hover:text-[#23394d] hover:bg-white/60 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <ToyPacifierIcon className="w-4 h-4 shrink-0" />
+            <SkipForward className="w-3.5 h-3.5" />
+            <span>
+              {alreadySeen
+                ? 'Ya vi la presentación · Ir directo al formulario'
+                : 'Saltar presentación'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenMural}
+            className="min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold text-[#3d7fb4] hover:text-[#23394d] bg-white/65 hover:bg-white border border-sky-200/70 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Cloud className="w-3.5 h-3.5 text-[#5a9fd4]" />
+            <span>
+              Muro de Deseos{wishesCount > 0 ? ` (${wishesCount})` : ''}
+            </span>
+          </button>
+        </div>
       </div>
     </section>
   );

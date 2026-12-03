@@ -5,8 +5,57 @@ import type {
   PrivateContribution,
   PublicBootstrapPayload,
   PublicGift,
+  PublicGroupConfirmedEntry,
+  PublicGroupGreeting,
   PublicWish,
 } from './types';
+
+function extractCompanionFirstNames(notes: string | null): string[] {
+  if (!notes) return [];
+  const cleaned = notes.replace(/\[.*?\]/g, '').trim();
+  if (!cleaned) return [];
+
+  return cleaned
+    .split(/[,;\n]+|\s+y\s+/i)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .map((part) => part.split(/\s+/)[0])
+    .filter(Boolean);
+}
+
+function buildPublicGroupGreeting(
+  group: InvitationGroup,
+  state: DatabaseState,
+): PublicGroupGreeting {
+  const groupSlugLower = group.slug.toLowerCase();
+  const groupRsvps = state.rsvps.filter(
+    (r) => r.groupSlug?.toLowerCase() === groupSlugLower,
+  );
+
+  const confirmedEntries: PublicGroupConfirmedEntry[] = groupRsvps.map((r) => ({
+    id: r.id,
+    primaryFirstName: r.guestName.trim().split(/\s+/)[0] || 'Familiar',
+    attending: r.attending,
+    seatsCount: r.attending ? Math.max(0, r.adultsCount + r.childrenCount) : 0,
+    companionNames: r.attending ? extractCompanionFirstNames(r.companionsNotes) : [],
+    createdAt: r.createdAt,
+  }));
+
+  const confirmedSeatsCount = confirmedEntries.reduce(
+    (sum, entry) => sum + entry.seatsCount,
+    0,
+  );
+
+  return {
+    slug: group.slug,
+    groupName: group.groupName,
+    customMessage: group.customMessage,
+    reservedSeats: group.reservedSeats,
+    confirmedSeatsCount,
+    remainingSeats: Math.max(0, group.reservedSeats - confirmedSeatsCount),
+    confirmedEntries,
+  };
+}
 
 /**
  * Proyecta un regalo de base de datos a su forma pública segura.
@@ -76,9 +125,9 @@ export function sanitizeBootstrapForPublic(
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((gift) => sanitizeGiftForPublic(gift, state.contributions));
 
+  // Todos los mensajes escritos por los invitados son visibles en el mural sin PII
   const wishes: PublicWish[] = state.rsvps
-    .filter((r) => r.showDedicationPublicly && Boolean(r.dedicationMessage?.trim()))
-    .slice(0, 24)
+    .filter((r) => Boolean(r.dedicationMessage?.trim()))
     .map((r) => ({
       id: r.id,
       displayAlias:
@@ -104,14 +153,7 @@ export function sanitizeBootstrapForPublic(
       whatsappContact: state.settings.whatsappContact,
       communalShortfallNote: state.settings.communalShortfallNote,
     },
-    group: matchedGroup
-      ? {
-          slug: matchedGroup.slug,
-          groupName: matchedGroup.groupName,
-          customMessage: matchedGroup.customMessage,
-          reservedSeats: matchedGroup.reservedSeats,
-        }
-      : null,
+    group: matchedGroup ? buildPublicGroupGreeting(matchedGroup, state) : null,
     gifts: activeGifts,
     wishes,
     stats: {

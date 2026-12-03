@@ -2,9 +2,10 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Cloud, Lock, Sparkles } from 'lucide-react';
+import { ArrowLeft, Lock } from 'lucide-react';
 import type { PublicBootstrapPayload } from '@/lib/types';
 import { CloudTransition, type CloudCurtainPhase } from './CloudTransition';
+import { CloudWishesMural } from './CloudWishesMural';
 import { LullabyPlayer } from './LullabyPlayer';
 import { RsvpWizard } from './RsvpWizard';
 import { StardustTrail } from './StardustTrail';
@@ -21,11 +22,12 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
   initialData,
 }) => {
   const [data, setData] = useState<PublicBootstrapPayload>(initialData);
-  const [phase, setPhase] = useState<'intro' | 'form'>('intro');
+  const [phase, setPhase] = useState<'intro' | 'form' | 'mural'>('intro');
   const [curtainPhase, setCurtainPhase] = useState<CloudCurtainPhase>('idle');
   const [alreadySeen, setAlreadySeen] = useState(false);
 
   const timersRef = useRef<number[]>([]);
+  const muralSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     try {
@@ -112,6 +114,22 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
     });
   };
 
+  const handleOpenMural = () => {
+    markIntroSeen();
+    runCloudCurtain(() => {
+      setPhase('mural');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
+
+  const handleScrollToMural = () => {
+    if (phase === 'intro') {
+      handleOpenMural();
+      return;
+    }
+    muralSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleBackToIntro = () => {
     runCloudCurtain(() => {
       setPhase('intro');
@@ -120,7 +138,7 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
   };
 
   const handleLogoClick = () => {
-    if (phase === 'form') {
+    if (phase !== 'intro') {
       handleBackToIntro();
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -143,7 +161,7 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
         type="button"
         onClick={handleLogoClick}
         aria-label={
-          phase === 'form'
+          phase !== 'intro'
             ? 'Volver a la portada de Gabriel Eduardo'
             : 'Inicio — Baby Shower de Gabriel Eduardo'
         }
@@ -164,61 +182,63 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
       <CloudTransition phase={curtainPhase} />
 
       <div className={`flex-1 flex flex-col ${phase === 'intro' ? 'min-h-0' : ''}`}>
-        {phase === 'intro' ? (
+        {phase === 'intro' && (
           <StorybookIntro
             settings={data.settings}
             group={data.group}
             alreadySeen={alreadySeen}
+            wishesCount={data.wishes.length}
             onStartConfirm={handleStartWithCloudTransition}
             onSkipToForm={handleSkipIntro}
+            onOpenMural={handleOpenMural}
           />
-        ) : (
-          <div className="px-4 pt-16 pb-12 sm:pt-20">
+        )}
+
+        {phase === 'form' && (
+          <div className="px-4 pt-16 pb-6 sm:pt-20">
             <RsvpWizard
               initialData={data}
               isTransitioning={curtainPhase !== 'idle'}
               onCloudTransition={runCloudCurtain}
               onRefreshData={refreshBootstrap}
               onBackToIntro={handleBackToIntro}
+              onViewMural={handleScrollToMural}
             />
           </div>
         )}
 
-        {/* Muro de Deseos en las Nubes: en móvil o dentro del flujo del formulario para no generar scroll en PC */}
-        {data.wishes.length > 0 && (
-          <section
-            className={`max-w-4xl mx-auto px-4 pb-10 pt-4 w-full ${
-              phase === 'intro' ? 'md:hidden' : ''
-            }`}
-          >
-            <div className="text-center mb-6">
-              <h2 className="font-storybook text-3xl sm:text-4xl font-bold text-[#23394d] flex items-center justify-center gap-2">
-                <Sparkles className="w-5 h-5 text-[#d8a35d]" />
-                <span>Muro de Deseos en las Nubes</span>
-              </h2>
-              <p className="text-sm text-[#4e677d] mt-1">
-                Palabras llenas de bendición que esperan a {data.settings.babyName}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {data.wishes.map((wish) => (
-                <article
-                  key={wish.id}
-                  className="watercolor-card p-5 flex flex-col justify-between bg-white/90"
-                >
-                  <p className="text-sm text-[#23394d] leading-relaxed italic">
-                    &ldquo;{wish.message}&rdquo;
-                  </p>
-                  <div className="mt-4 pt-3 border-t border-sky-100 flex items-center gap-2 text-xs font-bold text-[#3d7fb4]">
-                    <Cloud className="w-4 h-4 text-[#85bbe6]" />
-                    <span>{wish.displayAlias}</span>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
+        {phase === 'mural' && (
+          <div className="px-4 pt-20 pb-2 max-w-5xl mx-auto w-full flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleBackToIntro}
+              className="btn-cloud-secondary !min-h-[42px] text-xs"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Volver a la invitación</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleStartWithCloudTransition}
+              className="btn-cloud-primary !min-h-[42px] text-xs"
+            >
+              <span>Confirmar asistencia / Dejar mensaje</span>
+            </button>
+          </div>
         )}
+
+        {/* Muro de Deseos en las Nubes: en móvil en portada, y completo en formulario o vista mural */}
+        <div
+          ref={muralSectionRef}
+          className={phase === 'intro' ? 'md:hidden' : 'block'}
+        >
+          <CloudWishesMural
+            wishes={data.wishes}
+            babyName={data.settings.babyName}
+            parentsNames={data.settings.parentsNames}
+            onWriteWish={handleStartWithCloudTransition}
+          />
+        </div>
       </div>
 
       {/* Pie compacto en intro para mantener 0 scroll en PC */}

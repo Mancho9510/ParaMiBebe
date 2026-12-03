@@ -8,9 +8,11 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Cloud,
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   Gift,
   Lock,
   LogOut,
@@ -27,20 +29,26 @@ import type {
   AdminDashboardPayload,
   GiftCategory,
   GiftRecord,
+  PublicWish,
 } from '@/lib/types';
+import { CloudWishesMural } from './CloudWishesMural';
 
 interface AdminDashboardProps {
   initialAuthenticated: boolean;
   initialData: AdminDashboardPayload | null;
 }
 
-type AdminTab = 'guests' | 'gifts' | 'groups' | 'settings';
+type AdminTab = 'guests' | 'mural' | 'gifts' | 'groups' | 'settings';
 
 const PRESET_ILLUSTRATIONS = [
   { label: 'Coche Clásico', value: '/illustrations/gift-stroller.png' },
   { label: 'Cuna Colecho', value: '/illustrations/gift-crib.png' },
   { label: 'Silla de Carro', value: '/illustrations/gift-carseat.png' },
   { label: 'Canasta / Kit', value: '/illustrations/gift-nursery-kit.png' },
+  { label: 'Sonajero Acuarela', value: '/illustrations/deco-rattle.png' },
+  { label: 'Cubos Acuarela', value: '/illustrations/deco-blocks.png' },
+  { label: 'Chupo Acuarela', value: '/illustrations/deco-pacifier.png' },
+  { label: 'Boticas Acuarela', value: '/illustrations/deco-booties.png' },
   { label: 'Bebé en Nube', value: '/illustrations/baby-cloud.png' },
   { label: 'Cigüeña', value: '/illustrations/stork-frame-1.png' },
 ];
@@ -206,6 +214,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       totalConfirmed,
     };
   }, [data]);
+
+  const rsvpsWithMessages = useMemo(() => {
+    if (!data) return [];
+    return data.rsvps.filter((r) => Boolean(r.dedicationMessage?.trim()));
+  }, [data]);
+
+  const adminWishes: PublicWish[] = useMemo(
+    () =>
+      rsvpsWithMessages.map((r) => ({
+        id: r.id,
+        displayAlias:
+          r.publicDisplayAlias?.trim() ||
+          r.guestName.trim().split(/\s+/)[0] ||
+          'Invitado con cariño',
+        message: r.dedicationMessage!.trim(),
+        createdAt: r.createdAt,
+      })),
+    [rsvpsWithMessages],
+  );
 
   const showToast = (msg: string) => {
     setFeedback(msg);
@@ -594,6 +621,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'guests' as AdminTab, label: 'Invitados', icon: Users },
+            {
+              id: 'mural' as AdminTab,
+              label: `Mural y PDF (${adminWishes.length})`,
+              icon: Cloud,
+            },
             { id: 'gifts' as AdminTab, label: 'Regalos y Aportes', icon: Gift },
             { id: 'groups' as AdminTab, label: 'Grupos WhatsApp', icon: Send },
             { id: 'settings' as AdminTab, label: 'Fecha y Datos', icon: Settings },
@@ -657,7 +689,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }`}
                         >
                           {rsvp.attending
-                            ? `Asiste (${rsvp.adultsCount}A + ${rsvp.childrenCount}N)`
+                            ? rsvp.adultsCount === 0 && rsvp.childrenCount === 0
+                              ? 'Asiste (cupo contado por familiar)'
+                              : `Asiste (${rsvp.adultsCount}A + ${rsvp.childrenCount}N)`
                             : 'No asiste'}
                         </span>
                         {rsvp.groupSlug && (
@@ -697,7 +731,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </section>
         )}
 
-        {/* Tab 2: Regalos y Aportes */}
+        {/* Tab 2: Mural y Descarga Exclusiva de PDF */}
+        {activeTab === 'mural' && (
+          <div className="space-y-5">
+            <div className="p-4 rounded-2xl bg-sky-50/90 border border-sky-200/80 text-xs sm:text-sm text-[#23394d] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-bold flex items-center gap-1.5">
+                  <Lock className="w-4 h-4 text-[#5a9fd4]" />
+                  <span>Descarga exclusiva para Germán y Diana</span>
+                </p>
+                <p className="text-[#4e677d] mt-0.5">
+                  Los invitados pueden ver y mover las nubes en la página, pero solo ustedes desde este Panel de Papás pueden descargar el PDF listo para imprimir.
+                </p>
+              </div>
+            </div>
+
+            <CloudWishesMural
+              wishes={adminWishes}
+              babyName={data.settings.babyName}
+              parentsNames={data.settings.parentsNames}
+              allowPdfDownload={true}
+              embedded={true}
+            />
+
+            <section className="watercolor-card p-5 space-y-3">
+              <h2 className="font-storybook text-2xl font-bold text-[#23394d]">
+                Detalle privado de dedicatorias ({rsvpsWithMessages.length})
+              </h2>
+              {rsvpsWithMessages.length === 0 ? (
+                <p className="text-sm text-[#4e677d] py-4">
+                  Todavía no hay mensajes escritos para Gabriel Eduardo.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {rsvpsWithMessages.map((rsvp) => (
+                    <div
+                      key={rsvp.id}
+                      className="p-3.5 rounded-2xl bg-white border border-sky-100 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-[#23394d]">
+                          {rsvp.guestName}
+                          {rsvp.publicDisplayAlias
+                            ? ` (en nube: "${rsvp.publicDisplayAlias}")`
+                            : ''}
+                        </span>
+                        <span className="text-[#6c8499] tabular-nums">
+                          WhatsApp: {rsvp.guestPhone}
+                          {rsvp.groupSlug ? ` · ${rsvp.groupSlug}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-sm italic text-[#23394d]">
+                        &ldquo;{rsvp.dedicationMessage}&rdquo;
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* Tab 3: Regalos y Aportes */}
         {activeTab === 'gifts' && (
           <div className="space-y-5">
             <section className="watercolor-card p-5 space-y-4">
@@ -1012,12 +1107,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </section>
 
             <section className="watercolor-card p-5 space-y-3">
-              <h2 className="font-storybook text-2xl font-bold text-[#23394d]">
-                Enlaces listos para enviar por WhatsApp
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-storybook text-2xl font-bold text-[#23394d]">
+                    Enlaces listos para enviar por WhatsApp
+                  </h2>
+                  <p className="text-xs text-[#4e677d]">
+                    Al pegar cualquier enlace en WhatsApp, se mostrará automáticamente la tarjeta de invitación en imagen.
+                  </p>
+                </div>
+                <a
+                  href="/api/og/invitacion"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-cloud-secondary !min-h-[40px] text-xs !px-3.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                  <span>Ver imagen general</span>
+                </a>
+              </div>
               {data.groups.map((grp) => {
                 const url = getGroupShareUrl(grp.slug);
                 const waInviteText = `Hola ${grp.groupName} 🩵☁️\n${grp.customMessage}\n\nTe invitamos al Baby Shower de nuestro bebé ${data.settings.babyName}.\nConfirma tu asistencia aquí:\n${url}`;
+                const confirmedForGroup = data.rsvps
+                  .filter(
+                    (r) =>
+                      r.attending &&
+                      r.groupSlug?.toLowerCase() === grp.slug.toLowerCase(),
+                  )
+                  .reduce((sum, r) => sum + r.adultsCount + r.childrenCount, 0);
                 return (
                   <div
                     key={grp.id}
@@ -1027,7 +1145,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <p className="font-bold text-[#23394d]">
                         {grp.groupName}{' '}
                         <span className="text-xs font-semibold text-[#6c8499]">
-                          ({grp.reservedSeats} cupos)
+                          ({confirmedForGroup} / {grp.reservedSeats} cupos confirmados)
                         </span>
                       </p>
                       <p className="text-xs text-[#4e677d] mt-0.5">{grp.customMessage}</p>
@@ -1037,6 +1155,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <a
+                        href={`/api/og/invitacion?grupo=${encodeURIComponent(grp.slug)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-cloud-secondary !min-h-[40px] text-xs !px-3"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[#d8a35d]" />
+                        <span>Imagen</span>
+                      </a>
+
                       <button
                         type="button"
                         onClick={() => copyGroupLink(grp.slug)}

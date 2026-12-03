@@ -54,6 +54,7 @@ export interface PrivateRsvp {
   guestName: string;
   guestPhone: string;
   attending: boolean;
+  alreadyRegisteredByFamily?: boolean;
   adultsCount: number;
   childrenCount: number;
   companionsNotes: string | null;
@@ -65,6 +66,17 @@ export interface PrivateRsvp {
   showDedicationPublicly: boolean;
   publicDisplayAlias: string | null;
   createdAt: string;
+}
+
+export interface CommunalAllocationInput {
+  giftId: string;
+  amount: number;
+}
+
+export interface CommunalAllocationResult {
+  giftId: string;
+  giftTitle: string;
+  amount: number;
 }
 
 /** Registro privado de aporte/reserva (contiene PII, NUNCA sale al cliente público) */
@@ -104,11 +116,23 @@ export interface PublicEventSettings {
   communalShortfallNote: string;
 }
 
+export interface PublicGroupConfirmedEntry {
+  id: string;
+  primaryFirstName: string;
+  attending: boolean;
+  seatsCount: number;
+  companionNames: string[];
+  createdAt: string;
+}
+
 export interface PublicGroupGreeting {
   slug: string;
   groupName: string;
   customMessage: string;
   reservedSeats: number;
+  confirmedSeatsCount: number;
+  remainingSeats: number;
+  confirmedEntries: PublicGroupConfirmedEntry[];
 }
 
 export interface PublicGift {

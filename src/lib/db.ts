@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAdminPasswordConfig } from './auth';
+import { formatCop } from './format';
 import { sanitizeBootstrapForPublic } from './sanitize';
 import type {
   AdminDashboardPayload,
+  CommunalAllocationResult,
   ContributionStatus,
   DatabaseState,
   EventSettings,
@@ -128,7 +130,7 @@ export function createInitialSeedState(): DatabaseState {
         category: 'communal',
         targetAmount: 950000,
         imageUrl: '/illustrations/gift-stroller.png',
-        referenceUrl: 'https://www.amazon.com/s?k=baby+stroller',
+        referenceUrl: 'https://www.amazon.com/s?k=Graco+Modes+Nest+Travel+System',
         sortOrder: 1,
         isActive: true,
         createdAt: now,
@@ -141,7 +143,7 @@ export function createInitialSeedState(): DatabaseState {
         category: 'communal',
         targetAmount: 1200000,
         imageUrl: '/illustrations/gift-crib.png',
-        referenceUrl: 'https://www.amazon.com/s?k=wooden+baby+bassinet+crib',
+        referenceUrl: 'https://www.amazon.com/s?k=Chicco+Next2Me+Bedside+Bassinet',
         sortOrder: 2,
         isActive: true,
         createdAt: now,
@@ -154,8 +156,112 @@ export function createInitialSeedState(): DatabaseState {
         category: 'communal',
         targetAmount: 780000,
         imageUrl: '/illustrations/gift-carseat.png',
-        referenceUrl: 'https://www.amazon.com/s?k=infant+car+seat',
+        referenceUrl: 'https://www.amazon.com/s?k=Graco+4Ever+DLX+4+in+1+Car+Seat',
         sortOrder: 3,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111107',
+        title: 'Extractor de Leche Eléctrico Motorizado',
+        description:
+          'Extractor eléctrico silencioso de grado hospitalario o manos libres portátil para acompañar la lactancia de mamá con comodidad.',
+        category: 'communal',
+        targetAmount: 680000,
+        imageUrl: '/illustrations/gift-nursery-kit.png',
+        referenceUrl: 'https://www.amazon.com/s?k=Spectra+S1+Plus+Electric+Breast+Pump',
+        sortOrder: 4,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111108',
+        title: 'Esterilizador y Secador Eléctrico de Teteros',
+        description:
+          'Esterilizador a vapor que elimina el 99.9% de gérmenes y seca automáticamente teteros, chupos y piezas del extractor.',
+        category: 'communal',
+        targetAmount: 520000,
+        imageUrl: '/illustrations/gift-nursery-kit.png',
+        referenceUrl: 'https://www.amazon.com/s?k=Baby+Brezza+Bottle+Sterilizer+and+Dryer+Advanced',
+        sortOrder: 5,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111109',
+        title: 'Monitor de Bebé con Cámara 5" (Sin Wi-Fi)',
+        description:
+          'Monitor privado con visión nocturna, audio bidireccional y sensor de temperatura para cuidar cada siesta.',
+        category: 'communal',
+        targetAmount: 420000,
+        imageUrl: '/illustrations/deco-rattle.png',
+        referenceUrl: 'https://www.amazon.com/s?k=HelloBaby+5+Inch+Baby+Monitor+HB6550',
+        sortOrder: 6,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111110',
+        title: 'Portabebés Ergonómico Evolutivo',
+        description:
+          'Portabebés en malla respirable que cuida la postura natural en M de su cadera desde recién nacido.',
+        category: 'communal',
+        targetAmount: 480000,
+        imageUrl: '/illustrations/deco-booties.png',
+        referenceUrl: 'https://www.amazon.com/s?k=Ergobaby+Omni+Breeze+Baby+Carrier',
+        sortOrder: 7,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        title: 'Set de Teteros Anticólicos Recién Nacido',
+        description:
+          'Kit de teteros con sistema anticólicos y flujo natural recomendado por pediatras para evitar gases y reflujo.',
+        category: 'individual',
+        targetAmount: 190000,
+        imageUrl: '/illustrations/deco-pacifier.png',
+        referenceUrl: 'https://www.amazon.com/s?k=Dr+Browns+Natural+Flow+Anti+Colic+Options+Plus+Gift+Set',
+        sortOrder: 8,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111112',
+        title: 'Gimnasio de Estimulación Temprana con Piano',
+        description:
+          'Tapete sensorial con arcos de juego, espejo y piano musical para fortalecer cuello, manitos y pataditas.',
+        category: 'individual',
+        targetAmount: 260000,
+        imageUrl: '/illustrations/deco-blocks.png',
+        referenceUrl: 'https://www.amazon.com/s?k=Fisher-Price+Glow+and+Grow+Kick+and+Play+Piano+Gym',
+        sortOrder: 9,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111113',
+        title: 'Kit de Juguetes de Estimulación Sensorial (0-12m)',
+        description:
+          'Tarjetas de alto contraste visual, sonajeros suaves y mordedores Montessori seguros libre de BPA.',
+        category: 'individual',
+        targetAmount: 150000,
+        imageUrl: '/illustrations/deco-rattle.png',
+        referenceUrl: 'https://www.amazon.com/s?k=High+Contrast+Newborn+Sensory+Toys+Montessori+0-6+months',
+        sortOrder: 10,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111114',
+        title: 'Kit de Salud, Higiene y Cuidado Recién Nacido',
+        description:
+          'Aspirador nasal suave, cortauñas de seguridad, termómetro y esenciales para el botiquín del bebé.',
+        category: 'individual',
+        targetAmount: 185000,
+        imageUrl: '/illustrations/gift-nursery-kit.png',
+        referenceUrl: 'https://www.amazon.com/s?k=FridaBaby+Ultimate+Baby+Kit',
+        sortOrder: 11,
         isActive: true,
         createdAt: now,
       },
@@ -163,12 +269,12 @@ export function createInitialSeedState(): DatabaseState {
         id: '11111111-1111-4111-8111-111111111104',
         title: 'Canasta de Bienvenida y Pañalera',
         description:
-          'Set tierno con boticas tejidas, mantita suave, teteros y primeros esenciales.',
+          'Set tierno con boticas tejidas, mantita suave, organizador de pañales y primeros esenciales.',
         category: 'individual',
         targetAmount: 180000,
         imageUrl: '/illustrations/gift-nursery-kit.png',
-        referenceUrl: 'https://www.amazon.com/s?k=baby+gift+basket+newborn',
-        sortOrder: 4,
+        referenceUrl: 'https://www.amazon.com/s?k=Parker+Baby+Diaper+Caddy+Organizer',
+        sortOrder: 12,
         isActive: true,
         createdAt: now,
       },
@@ -180,8 +286,8 @@ export function createInitialSeedState(): DatabaseState {
         category: 'individual',
         targetAmount: 140000,
         imageUrl: '/illustrations/gift-nursery-kit.png',
-        referenceUrl: null,
-        sortOrder: 5,
+        referenceUrl: 'https://www.amazon.com/s?k=Skip+Hop+Moby+Smart+Sling+Baby+Bathtub',
+        sortOrder: 13,
         isActive: true,
         createdAt: now,
       },
@@ -189,12 +295,12 @@ export function createInitialSeedState(): DatabaseState {
         id: '11111111-1111-4111-8111-111111111106',
         title: 'Juego de Sábanas y Cobijas de Nubes',
         description:
-          'Sábanas de algodón hipoalergénico y cobijita tejida en celeste pastel.',
+          'Sábanas de algodón hipoalergénico, saco swaddle y cobijita tejida en celeste pastel.',
         category: 'individual',
         targetAmount: 120000,
         imageUrl: '/illustrations/gift-crib.png',
-        referenceUrl: null,
-        sortOrder: 6,
+        referenceUrl: 'https://www.amazon.com/s?k=HALO+100+Cotton+SleepSack+Swaddle+Newborn',
+        sortOrder: 14,
         isActive: true,
         createdAt: now,
       },
@@ -393,12 +499,41 @@ export async function getBootstrapData(groupSlug?: string | null): Promise<Publi
 export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   rsvpId: string;
   giftTitle: string | null;
+  allocations: CommunalAllocationResult[];
+  overflowToEnvelope: number;
 }> {
+  const effectiveAttending = input.alreadyRegisteredByFamily ? true : input.attending;
+  const effectiveAdults = input.alreadyRegisteredByFamily
+    ? 0
+    : effectiveAttending
+      ? input.adultsCount
+      : 0;
+  const effectiveChildren = input.alreadyRegisteredByFamily
+    ? 0
+    : effectiveAttending
+      ? input.childrenCount
+      : 0;
+  const overflowToEnvelope = input.giftMode === 'communal' ? input.overflowToEnvelope ?? 0 : 0;
+
+  const buildCustomGiftNote = (): string | null => {
+    const parts: string[] = [];
+    if (input.customGiftNote?.trim()) {
+      parts.push(input.customGiftNote.trim());
+    }
+    if (overflowToEnvelope > 0) {
+      parts.push(
+        `Sobrante de ${formatCop(overflowToEnvelope)} destinado a Lluvia de Sobres`,
+      );
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  };
+
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
       const state = await readLocalState();
       let giftTitle: string | null = null;
       let targetGift: GiftRecord | undefined;
+      const allocations: CommunalAllocationResult[] = [];
 
       if (input.giftMode === 'communal' || input.giftMode === 'individual') {
         targetGift = state.gifts.find((g) => g.id === input.selectedGiftId && g.isActive);
@@ -416,6 +551,57 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
               409,
             );
           }
+          allocations.push({
+            giftId: targetGift.id,
+            giftTitle: targetGift.title,
+            amount: targetGift.targetAmount,
+          });
+        } else {
+          const requestedAllocations = [
+            { giftId: targetGift.id, amount: input.contributionAmount },
+            ...(input.overflowAllocations ?? []),
+          ];
+
+          for (let idx = 0; idx < requestedAllocations.length; idx += 1) {
+            const reqAlloc = requestedAllocations[idx];
+            const allocGift = state.gifts.find(
+              (g) => g.id === reqAlloc.giftId && g.isActive,
+            );
+            if (!allocGift) {
+              throw new ApiError('Uno de los regalos seleccionados ya no está disponible.', 404);
+            }
+            if (allocGift.category !== 'communal') {
+              throw new ApiError(
+                'El sobrante solo puede redirigirse a otro regalo comunitario.',
+                400,
+              );
+            }
+            const liveCollected = state.contributions
+              .filter((c) => c.giftId === allocGift.id)
+              .reduce((sum, c) => sum + Math.max(0, Number(c.amount) || 0), 0);
+            const liveRemaining = Math.max(0, allocGift.targetAmount - liveCollected);
+
+            if (liveRemaining <= 0) {
+              throw new ApiError(
+                idx === 0
+                  ? 'Este regalo ya completó el 100% de su meta con mucho cariño. Por favor elige otro regalo disponible.'
+                  : `El regalo "${allocGift.title}" ya completó el 100% de su meta. Elige otro regalo para tu sobrante.`,
+                409,
+              );
+            }
+            if (reqAlloc.amount > liveRemaining) {
+              throw new ApiError(
+                `A "${allocGift.title}" solo le faltan ${formatCop(liveRemaining)} para completarse al 100%. Ajusta el monto o redirige el sobrante a otro regalo.`,
+                409,
+              );
+            }
+
+            allocations.push({
+              giftId: allocGift.id,
+              giftTitle: allocGift.title,
+              amount: reqAlloc.amount,
+            });
+          }
         }
         giftTitle = targetGift.title;
       }
@@ -426,16 +612,17 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
         id: rsvpId,
         guestName: input.guestName,
         guestPhone: input.guestPhone,
-        attending: input.attending,
-        adultsCount: input.attending ? input.adultsCount : 0,
-        childrenCount: input.attending ? input.childrenCount : 0,
+        attending: effectiveAttending,
+        alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
+        adultsCount: effectiveAdults,
+        childrenCount: effectiveChildren,
         companionsNotes: input.companionsNotes ?? null,
         groupSlug: input.groupSlug ?? null,
         giftMode: input.giftMode,
         selectedGiftId: targetGift?.id ?? null,
-        customGiftNote: input.customGiftNote ?? null,
+        customGiftNote: buildCustomGiftNote(),
         dedicationMessage: input.dedicationMessage ?? null,
-        showDedicationPublicly: Boolean(input.showDedicationPublicly && input.dedicationMessage),
+        showDedicationPublicly: Boolean(input.dedicationMessage?.trim()),
         publicDisplayAlias: input.publicDisplayAlias ?? null,
         createdAt: now,
       };
@@ -443,34 +630,37 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
       state.rsvps.unshift(newRsvp);
 
       if (targetGift) {
-        const contribution: PrivateContribution = {
-          id: crypto.randomUUID(),
-          giftId: targetGift.id,
-          rsvpId,
-          contributorName: input.guestName,
-          contributorPhone: input.guestPhone,
-          amount:
-            input.giftMode === 'communal'
-              ? input.contributionAmount
-              : targetGift.targetAmount,
-          deliveryMethod:
-            input.giftMode === 'communal'
-              ? input.deliveryMethod || 'nequi_llave'
-              : input.deliveryMethod || 'in_person',
-          status: 'pending',
-          createdAt: now,
-        };
-        state.contributions.unshift(contribution);
+        const delivery =
+          input.giftMode === 'communal'
+            ? input.deliveryMethod || 'nequi_llave'
+            : input.deliveryMethod || 'in_person';
+
+        for (let i = allocations.length - 1; i >= 0; i -= 1) {
+          const alloc = allocations[i];
+          const contribution: PrivateContribution = {
+            id: crypto.randomUUID(),
+            giftId: alloc.giftId,
+            rsvpId,
+            contributorName: input.guestName,
+            contributorPhone: input.guestPhone,
+            amount: alloc.amount,
+            deliveryMethod: delivery,
+            status: 'pending',
+            createdAt: now,
+          };
+          state.contributions.unshift(contribution);
+        }
       }
 
       await writeLocalState(state);
-      return { rsvpId, giftTitle };
+      return { rsvpId, giftTitle, allocations, overflowToEnvelope };
     });
   }
 
   const supabase = getSupabaseAdmin();
   let giftTitle: string | null = null;
   let targetGift: GiftRecord | null = null;
+  const allocations: CommunalAllocationResult[] = [];
 
   if (input.giftMode === 'communal' || input.giftMode === 'individual') {
     const { data: giftRow, error: giftErr } = await supabase
@@ -500,6 +690,71 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
           409,
         );
       }
+      allocations.push({
+        giftId: targetGift.id,
+        giftTitle: targetGift.title,
+        amount: targetGift.targetAmount,
+      });
+    } else {
+      const requestedAllocations = [
+        { giftId: targetGift.id, amount: input.contributionAmount },
+        ...(input.overflowAllocations ?? []),
+      ];
+
+      for (let idx = 0; idx < requestedAllocations.length; idx += 1) {
+        const reqAlloc = requestedAllocations[idx];
+        const { data: allocRow, error: allocGiftErr } = await supabase
+          .from('gifts')
+          .select('*')
+          .eq('id', reqAlloc.giftId)
+          .eq('is_active', true)
+          .maybeSingle();
+
+        if (allocGiftErr) throw new Error(allocGiftErr.message);
+        if (!allocRow) {
+          throw new ApiError('Uno de los regalos seleccionados ya no está disponible.', 404);
+        }
+        const allocGift = mapGiftFromDb(allocRow);
+        if (allocGift.category !== 'communal') {
+          throw new ApiError(
+            'El sobrante solo puede redirigirse a otro regalo comunitario.',
+            400,
+          );
+        }
+
+        const { data: contribRows, error: contribSumErr } = await supabase
+          .from('gift_contributions')
+          .select('amount')
+          .eq('gift_id', allocGift.id);
+
+        if (contribSumErr) throw new Error(contribSumErr.message);
+        const liveCollected = (contribRows || []).reduce(
+          (sum, row) => sum + Math.max(0, Number(row.amount) || 0),
+          0,
+        );
+        const liveRemaining = Math.max(0, allocGift.targetAmount - liveCollected);
+
+        if (liveRemaining <= 0) {
+          throw new ApiError(
+            idx === 0
+              ? 'Este regalo ya completó el 100% de su meta con mucho cariño. Por favor elige otro regalo disponible.'
+              : `El regalo "${allocGift.title}" ya completó el 100% de su meta. Elige otro regalo para tu sobrante.`,
+            409,
+          );
+        }
+        if (reqAlloc.amount > liveRemaining) {
+          throw new ApiError(
+            `A "${allocGift.title}" solo le faltan ${formatCop(liveRemaining)} para completarse al 100%. Ajusta el monto o redirige el sobrante a otro regalo.`,
+            409,
+          );
+        }
+
+        allocations.push({
+          giftId: allocGift.id,
+          giftTitle: allocGift.title,
+          amount: reqAlloc.amount,
+        });
+      }
     }
     giftTitle = targetGift.title;
   }
@@ -509,16 +764,16 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
     .insert({
       guest_name: input.guestName,
       guest_phone: input.guestPhone,
-      attending: input.attending,
-      adults_count: input.attending ? input.adultsCount : 0,
-      children_count: input.attending ? input.childrenCount : 0,
+      attending: effectiveAttending,
+      adults_count: effectiveAdults,
+      children_count: effectiveChildren,
       companions_notes: input.companionsNotes ?? null,
       group_slug: input.groupSlug ?? null,
       gift_mode: input.giftMode,
       selected_gift_id: targetGift?.id ?? null,
-      custom_gift_note: input.customGiftNote ?? null,
+      custom_gift_note: buildCustomGiftNote(),
       dedication_message: input.dedicationMessage ?? null,
-      show_dedication_publicly: Boolean(input.showDedicationPublicly && input.dedicationMessage),
+      show_dedication_publicly: Boolean(input.dedicationMessage?.trim()),
       public_display_alias: input.publicDisplayAlias ?? null,
     })
     .select('id')
@@ -526,22 +781,23 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
 
   if (rsvpErr) throw new Error(rsvpErr.message);
 
-  if (targetGift) {
-    const { error: contribErr } = await supabase.from('gift_contributions').insert({
-      gift_id: targetGift.id,
-      rsvp_id: rsvpInserted.id,
-      contributor_name: input.guestName,
-      contributor_phone: input.guestPhone,
-      amount:
-        input.giftMode === 'communal'
-          ? input.contributionAmount
-          : targetGift.targetAmount,
-      delivery_method:
-        input.giftMode === 'communal'
-          ? input.deliveryMethod || 'nequi_llave'
-          : input.deliveryMethod || 'in_person',
-      status: 'pending',
-    });
+  if (targetGift && allocations.length > 0) {
+    const delivery =
+      input.giftMode === 'communal'
+        ? input.deliveryMethod || 'nequi_llave'
+        : input.deliveryMethod || 'in_person';
+
+    const { error: contribErr } = await supabase.from('gift_contributions').insert(
+      allocations.map((alloc) => ({
+        gift_id: alloc.giftId,
+        rsvp_id: rsvpInserted.id,
+        contributor_name: input.guestName,
+        contributor_phone: input.guestPhone,
+        amount: alloc.amount,
+        delivery_method: delivery,
+        status: 'pending',
+      })),
+    );
 
     if (contribErr) {
       await supabase.from('rsvps').delete().eq('id', rsvpInserted.id);
@@ -549,7 +805,12 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
     }
   }
 
-  return { rsvpId: String(rsvpInserted.id), giftTitle };
+  return {
+    rsvpId: String(rsvpInserted.id),
+    giftTitle,
+    allocations,
+    overflowToEnvelope,
+  };
 }
 
 // ============================================================================

@@ -1,9 +1,21 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Sparkles,
+} from 'lucide-react';
 import { formatCop } from '@/lib/format';
-import type { DeliveryMethod, PublicGift } from '@/lib/types';
+import type { GiftSuggestionLink } from '@/lib/gift-recommendations';
+import type {
+  CommunalAllocationResult,
+  DeliveryMethod,
+  PublicGift,
+} from '@/lib/types';
 import { ToyBottleIcon, ToyStackingRingsIcon } from './BabyToyIcons';
 
 interface SandPaintedGiftCardProps {
@@ -13,9 +25,15 @@ interface SandPaintedGiftCardProps {
   deliveryMethod: DeliveryMethod;
   nequiNumber: string;
   shortfallNote: string;
+  otherAvailableCommunalGifts: PublicGift[];
+  overflowAllocations: CommunalAllocationResult[];
+  overflowToEnvelope: number;
+  selectedOverflowTarget: string;
+  suggestedLinks: GiftSuggestionLink[];
   onSelectGift: (giftId: string) => void;
   onChangeAmount: (amount: number) => void;
   onChangeDeliveryMethod: (method: DeliveryMethod) => void;
+  onSelectOverflowTarget: (target: string) => void;
 }
 
 const PRESET_AMOUNTS = [50000, 100000, 150000, 200000];
@@ -60,17 +78,32 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
   deliveryMethod,
   nequiNumber,
   shortfallNote,
+  otherAvailableCommunalGifts,
+  overflowAllocations,
+  overflowToEnvelope,
+  selectedOverflowTarget,
+  suggestedLinks,
   onSelectGift,
   onChangeAmount,
   onChangeDeliveryMethod,
+  onSelectOverflowTarget,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [copiedNequi, setCopiedNequi] = React.useState(false);
 
-  const previewAdded = isSelected ? Math.max(0, contributionAmount) : 0;
+  const isFull = gift.targetAmount > 0 && gift.remainingAmount <= 0;
+  const primaryApplied = isSelected
+    ? Math.min(Math.max(0, contributionAmount), gift.remainingAmount)
+    : 0;
+  const overflowAmount = isSelected
+    ? Math.max(0, Math.max(0, contributionAmount) - primaryApplied)
+    : 0;
+
   const safeTarget = Math.max(1, gift.targetAmount || 1);
-  const previewTotal = Math.min(gift.targetAmount, gift.collectedAmount + previewAdded);
-  const previewPercent = Math.min(100, Math.round((previewTotal / safeTarget) * 100));
+  const previewTotal = Math.min(gift.targetAmount, gift.collectedAmount + primaryApplied);
+  const previewPercent = isFull
+    ? 100
+    : Math.min(100, Math.round((previewTotal / safeTarget) * 100));
   const basePercent = gift.progressPercent;
 
   // Granitos de arena dorados y celestes cayendo dentro de la silueta del regalo
@@ -81,7 +114,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
     if (!ctx) return;
 
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
+    if (prefersReduced || isFull) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
@@ -130,7 +163,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
 
     rafId = window.requestAnimationFrame(render);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isSelected, previewPercent]);
+  }, [isSelected, isFull, previewPercent]);
 
   const handleCopyNequi = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -143,8 +176,9 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
     }
   };
 
-  const communalMessage =
-    gift.contributorsCount === 0
+  const communalMessage = isFull
+    ? '¡Este regalo ya completó el 100% de su meta con el cariño de todos!'
+    : gift.contributorsCount === 0
       ? 'Sé la primera persona en regalar un granito de arena para este sueño.'
       : gift.contributorsCount === 1
         ? 'Un familiar o amigo ya aportó su granito de arena ✨ ¿Te gustaría ayudar también?'
@@ -164,24 +198,30 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
   return (
     <div
       className={`watercolor-card p-5 sm:p-6 transition-[border-color,box-shadow,transform] duration-200 ${
-        isSelected
-          ? 'border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25 shadow-[0_18px_40px_-14px_rgba(61,127,180,0.3)]'
-          : 'hover:border-[#5a9fd4]/45'
+        isFull
+          ? 'bg-emerald-50/40 border-emerald-200/80'
+          : isSelected
+            ? 'border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25 shadow-[0_18px_40px_-14px_rgba(61,127,180,0.3)]'
+            : 'hover:border-[#5a9fd4]/45'
       }`}
     >
       <div className="flex flex-col sm:flex-row gap-5 items-center sm:items-start">
         {/* Regalo protagonista más grande, 100% sin fondo y con línea de llenado SOLO sobre su silueta */}
         <div
-          onClick={() => onSelectGift(gift.id)}
-          role="button"
-          tabIndex={0}
+          onClick={() => {
+            if (!isFull) onSelectGift(gift.id);
+          }}
+          role={isFull ? undefined : 'button'}
+          tabIndex={isFull ? -1 : 0}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
+            if (!isFull && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
               onSelectGift(gift.id);
             }
           }}
-          className="relative w-56 h-56 sm:w-64 sm:h-64 shrink-0 cursor-pointer select-none"
+          className={`relative w-56 h-56 sm:w-64 sm:h-64 shrink-0 select-none ${
+            isFull ? 'cursor-default' : 'cursor-pointer'
+          }`}
         >
           {/* Capa base: silueta transparente en boceto suave sin pintar */}
           <img
@@ -227,8 +267,14 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
           </div>
 
           {/* Porcentaje flotante discreto */}
-          <span className="absolute -bottom-1 right-2 px-3 py-1 rounded-full bg-white/95 border border-sky-200/80 text-xs font-bold text-[#23394d] tabular-nums shadow-sm">
-            {previewPercent}% pintado
+          <span
+            className={`absolute -bottom-1 right-2 px-3 py-1 rounded-full border text-xs font-bold tabular-nums shadow-sm ${
+              isFull
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-white/95 border-sky-200/80 text-[#23394d]'
+            }`}
+          >
+            {isFull ? '100% completado' : `${previewPercent}% pintado`}
           </span>
         </div>
 
@@ -252,10 +298,14 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
           <div className="mt-3.5">
             <div className="h-3 w-full rounded-full bg-sky-100/80 overflow-hidden relative">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#85bbe6] to-[#5a9fd4] transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]"
+                className={`h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                  isFull
+                    ? 'bg-gradient-to-r from-[#5e9e88] to-[#74b3e3]'
+                    : 'bg-gradient-to-r from-[#85bbe6] to-[#5a9fd4]'
+                }`}
                 style={{ width: `${basePercent}%` }}
               />
-              {isSelected && previewPercent > basePercent && (
+              {!isFull && isSelected && previewPercent > basePercent && (
                 <div
                   className="absolute top-0 h-full bg-gradient-to-r from-[#e9c68a] to-[#d8a35d] transition-[left,width] duration-400 ease-[cubic-bezier(0.23,1,0.32,1)]"
                   style={{
@@ -268,68 +318,102 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#4e677d] tabular-nums">
               <span>
                 Llevamos {formatCop(gift.collectedAmount)}
-                {isSelected && previewAdded > 0 && (
+                {!isFull && isSelected && primaryApplied > 0 && (
                   <span className="text-[#b87f35] font-bold">
                     {' '}
-                    + tu granito ({formatCop(previewAdded)})
+                    + tu granito ({formatCop(primaryApplied)})
                   </span>
                 )}
               </span>
               <span>
-                {gift.remainingAmount > 0
+                {!isFull
                   ? `Faltan ${formatCop(Math.max(0, gift.targetAmount - previewTotal))}`
-                  : '¡Meta completada con amor!'}
+                  : '¡Meta completada al 100%!'}
               </span>
             </div>
           </div>
 
           {/* Mensaje cálido sin PII */}
-          <p className="mt-2.5 text-xs sm:text-sm font-semibold text-[#3d7fb4] flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 text-[#d8a35d] shrink-0" />
+          <p
+            className={`mt-2.5 text-xs sm:text-sm font-semibold flex items-center gap-1.5 ${
+              isFull ? 'text-[#3b6657]' : 'text-[#3d7fb4]'
+            }`}
+          >
+            {isFull ? (
+              <CheckCircle2 className="w-4 h-4 text-[#5e9e88] shrink-0" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-[#d8a35d] shrink-0" />
+            )}
             <span>{communalMessage}</span>
           </p>
 
           <div className="mt-3.5 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onSelectGift(gift.id)}
-              className={
-                isSelected
-                  ? 'btn-cloud-primary !min-h-[44px] text-sm !px-5'
-                  : 'btn-cloud-secondary !min-h-[44px] text-sm !px-5'
-              }
-            >
-              {isSelected ? (
-                <>
-                  <ToyStackingRingsIcon tone="light" className="w-4 h-4 shrink-0" />
-                  <span>Aportaré mi granito aquí</span>
-                  <Check className="w-4 h-4 shrink-0" />
-                </>
-              ) : (
-                <>
-                  <ToyStackingRingsIcon className="w-4 h-4 shrink-0" />
-                  <span>Sumar mi granito de arena</span>
-                </>
-              )}
-            </button>
-
-            {gift.referenceUrl && (
-              <a
-                href={gift.referenceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold text-[#4e677d] hover:text-[#23394d] hover:bg-sky-50 inline-flex items-center gap-1.5 transition-colors"
+            {isFull ? (
+              <span className="min-h-[44px] px-4 py-2 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#3b6657] inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-[#5e9e88]" />
+                <span>Meta completa · Elige otro regalo disponible</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelectGift(gift.id)}
+                className={
+                  isSelected
+                    ? 'btn-cloud-primary !min-h-[44px] text-sm !px-5'
+                    : 'btn-cloud-secondary !min-h-[44px] text-sm !px-5'
+                }
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Ver referencia sugerida</span>
-              </a>
+                {isSelected ? (
+                  <>
+                    <ToyStackingRingsIcon tone="light" className="w-4 h-4 shrink-0" />
+                    <span>Aportaré mi granito aquí</span>
+                    <Check className="w-4 h-4 shrink-0" />
+                  </>
+                ) : (
+                  <>
+                    <ToyStackingRingsIcon className="w-4 h-4 shrink-0" />
+                    <span>Sumar mi granito de arena</span>
+                  </>
+                )}
+              </button>
             )}
           </div>
+
+          {/* Opciones recomendadas en el mercado con enlaces */}
+          {suggestedLinks.length > 0 && (
+            <div className="mt-4 pt-3 border-t border-sky-100/80 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#6c8499]">
+                Mejores opciones sugeridas en el mercado:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {suggestedLinks.map((item) => (
+                  <a
+                    key={item.url}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={item.subtitle}
+                    className="px-3 py-1.5 rounded-xl bg-sky-50/85 hover:bg-sky-100 border border-sky-200/75 text-left transition-colors inline-flex items-start gap-2 max-w-full"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[#5a9fd4] shrink-0 mt-0.5" />
+                    <span className="leading-tight">
+                      <span className="block text-xs font-bold text-[#23394d]">
+                        {item.label}
+                      </span>
+                      <span className="block text-[11px] text-[#4e677d]">
+                        {item.subtitle}
+                      </span>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Configurador del aporte al seleccionar este regalo */}
-      {isSelected && (
+      {isSelected && !isFull && (
         <div className="mt-5 pt-4 border-t border-sky-100 space-y-4">
           <div>
             <p className="text-xs sm:text-sm font-bold text-[#23394d] mb-2">
@@ -366,7 +450,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
                 <input
                   type="number"
                   inputMode="numeric"
-                  min={10000}
+                  min={1000}
                   step={5000}
                   value={contributionAmount || ''}
                   onChange={(e) => {
@@ -379,6 +463,79 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Manejo del sobrante cuando el aporte supera lo que falta para completar el 100% */}
+          {overflowAmount > 0 && (
+            <div className="p-4 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a] space-y-3 text-left">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs sm:text-sm font-bold text-[#8a5d22]">
+                    ¡Este regalo solo necesita {formatCop(gift.remainingAmount)} para llegar al 100%!
+                  </p>
+                  <p className="text-xs text-[#6f4b1d] mt-0.5">
+                    El sobrante de <strong className="tabular-nums">{formatCop(overflowAmount)}</strong>{' '}
+                    no se pierde: elígenos a qué otro regalo quieres enviarlo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeAmount(gift.remainingAmount)}
+                  className="btn-cloud-secondary !min-h-[38px] text-xs !px-3.5"
+                >
+                  Ajustar a {formatCop(gift.remainingAmount)}
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#23394d] mb-1.5">
+                  ¿A qué otro regalo enviamos el sobrante de {formatCop(overflowAmount)}?
+                </label>
+                <select
+                  value={selectedOverflowTarget}
+                  onChange={(e) => onSelectOverflowTarget(e.target.value)}
+                  className="cloud-input text-sm"
+                >
+                  {otherAvailableCommunalGifts.map((other) => (
+                    <option key={other.id} value={other.id}>
+                      {other.title} (faltan {formatCop(other.remainingAmount)})
+                    </option>
+                  ))}
+                  <option value="envelope">
+                    Lluvia de Sobres para Gabriel Eduardo
+                  </option>
+                </select>
+              </div>
+
+              <div className="p-3 rounded-xl bg-white/85 border border-[#e9c68a]/60 text-xs text-[#23394d] space-y-1">
+                <p className="font-bold text-[#8a5d22]">Así se repartirá tu granito:</p>
+                <p className="flex items-center gap-1.5 tabular-nums">
+                  <ArrowRight className="w-3.5 h-3.5 text-[#5a9fd4] shrink-0" />
+                  <span>
+                    <strong>{formatCop(primaryApplied)}</strong> para completar{' '}
+                    <strong>{gift.title}</strong> al 100%
+                  </span>
+                </p>
+                {overflowAllocations.map((alloc) => (
+                  <p key={alloc.giftId} className="flex items-center gap-1.5 tabular-nums">
+                    <ArrowRight className="w-3.5 h-3.5 text-[#5e9e88] shrink-0" />
+                    <span>
+                      <strong>{formatCop(alloc.amount)}</strong> para{' '}
+                      <strong>{alloc.giftTitle}</strong>
+                    </span>
+                  </p>
+                ))}
+                {overflowToEnvelope > 0 && (
+                  <p className="flex items-center gap-1.5 tabular-nums">
+                    <ArrowRight className="w-3.5 h-3.5 text-[#d8a35d] shrink-0" />
+                    <span>
+                      <strong>{formatCop(overflowToEnvelope)}</strong> para{' '}
+                      <strong>Lluvia de Sobres</strong>
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           <div>
             <p className="text-xs sm:text-sm font-bold text-[#23394d] mb-2">

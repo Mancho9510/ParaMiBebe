@@ -24,6 +24,8 @@ export async function POST(request: NextRequest) {
         ok: true,
         rsvpId: result.rsvpId,
         giftTitle: result.giftTitle,
+        allocations: result.allocations,
+        overflowToEnvelope: result.overflowToEnvelope,
       },
       { status: 201 },
     );

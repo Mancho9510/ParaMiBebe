@@ -1,13 +1,53 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { handleApiError } from '@/lib/api-helpers';
-import { isAdminAuthenticated, unauthorizedResponse } from '@/lib/auth';
-import { deleteRsvp } from '@/lib/db';
+import {
+  forbiddenOriginResponse,
+  isAdminAuthenticated,
+  isSameOriginRequest,
+  unauthorizedResponse,
+} from '@/lib/auth';
+import { deleteRsvp, updateRsvpModeration } from '@/lib/db';
 
-export async function DELETE(
-  _request: NextRequest,
+const rsvpModerationSchema = z.object({
+  showDedicationPublicly: z.boolean().optional(),
+  dedicationMessage: z
+    .string()
+    .max(500)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v ? v.trim() : null)),
+});
+
+export async function PATCH(
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
+    if (!(await isAdminAuthenticated())) {
+      return unauthorizedResponse();
+    }
+    const { id } = await context.params;
+    const body = await request.json();
+    const parsed = rsvpModerationSchema.parse(body);
+    const rsvp = await updateRsvpModeration(id, parsed);
+    return NextResponse.json({ rsvp });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
     if (!(await isAdminAuthenticated())) {
       return unauthorizedResponse();
     }

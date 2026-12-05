@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
 import {
   createSessionToken,
+  forbiddenOriginResponse,
   getSessionCookieOptions,
+  isProductionAuthMisconfigured,
+  isSameOriginRequest,
   verifyAdminPassword,
 } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/ratelimit';
@@ -10,6 +13,20 @@ import { adminLoginSchema } from '@/lib/validators';
 
 export async function POST(request: NextRequest) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
+
+    if (isProductionAuthMisconfigured()) {
+      return NextResponse.json(
+        {
+          error:
+            'Configuración incompleta en producción: define ADMIN_PASSWORD y SESSION_SECRET (mínimo 16 caracteres) en tus variables de entorno.',
+        },
+        { status: 503 },
+      );
+    }
+
     const ip = getClientIp(request.headers);
     const limit = checkRateLimit(`admin-login:${ip}`, 10, 60_000);
     if (!limit.allowed) {

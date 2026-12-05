@@ -1,13 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
-import { isAdminAuthenticated, unauthorizedResponse } from '@/lib/auth';
+import {
+  forbiddenOriginResponse,
+  isAdminAuthenticated,
+  isSameOriginRequest,
+  unauthorizedResponse,
+} from '@/lib/auth';
 import { deleteGroup } from '@/lib/db';
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
     if (!(await isAdminAuthenticated())) {
       return unauthorizedResponse();
     }

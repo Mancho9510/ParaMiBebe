@@ -32,9 +32,14 @@ export async function generateMetadata({
   return {
     title,
     description,
+    robots: {
+      index: false,
+      follow: false,
+    },
     openGraph: {
       title,
       description,
+      url: `/invitacion/${encodeURIComponent(slug)}`,
       type: 'website',
       locale: 'es_CO',
       images: [

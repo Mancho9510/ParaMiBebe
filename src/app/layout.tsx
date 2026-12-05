@@ -28,6 +28,16 @@ export const metadata: Metadata = {
   title: 'Baby Shower — Gabriel Eduardo Reyes Ramírez',
   description:
     'Te invitamos al baby shower de nuestro hermoso regalo que Dios nos dio: Gabriel Eduardo Reyes Ramírez. Confirma tu asistencia y acompáñanos entre nubes.',
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: {
+      index: false,
+      follow: false,
+      noimageindex: true,
+    },
+  },
   openGraph: {
     title: 'Baby Shower de Gabriel Eduardo Reyes Ramírez',
     description:

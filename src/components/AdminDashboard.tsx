@@ -13,6 +13,8 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Gift,
   Lock,
   LogOut,
@@ -80,6 +82,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [giftDescription, setGiftDescription] = useState('');
   const [giftCategory, setGiftCategory] = useState<GiftCategory>('communal');
   const [giftTargetAmount, setGiftTargetAmount] = useState('500000');
+  const [giftMaxUnits, setGiftMaxUnits] = useState('1');
   const [giftImageUrl, setGiftImageUrl] = useState('/illustrations/gift-stroller.png');
   const [giftReferenceUrl, setGiftReferenceUrl] = useState('');
   const [giftSortOrder, setGiftSortOrder] = useState('1');
@@ -114,6 +117,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [nequiNumber, setNequiNumber] = useState(
     initialData?.settings.nequiNumber ?? '3503443140',
   );
+  const [nequiQrUrl, setNequiQrUrl] = useState(
+    initialData?.settings.nequiQrUrl ?? '',
+  );
   const [whatsappContact, setWhatsappContact] = useState(
     initialData?.settings.whatsappContact ?? '573503443140',
   );
@@ -139,6 +145,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setMapsUrl(next.settings.mapsUrl);
     setInvitationPhrase(next.settings.invitationPhrase);
     setNequiNumber(next.settings.nequiNumber);
+    setNequiQrUrl(next.settings.nequiQrUrl ?? '');
     setWhatsappContact(next.settings.whatsappContact);
     setShortfallNote(next.settings.communalShortfallNote);
   };
@@ -222,21 +229,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const adminWishes: PublicWish[] = useMemo(
     () =>
-      rsvpsWithMessages.map((r) => ({
-        id: r.id,
-        displayAlias:
-          r.publicDisplayAlias?.trim() ||
-          r.guestName.trim().split(/\s+/)[0] ||
-          'Invitado con cariño',
-        message: r.dedicationMessage!.trim(),
-        createdAt: r.createdAt,
-      })),
+      rsvpsWithMessages
+        .filter((r) => r.showDedicationPublicly !== false)
+        .map((r) => ({
+          id: r.id,
+          displayAlias:
+            r.publicDisplayAlias?.trim() ||
+            r.guestName.trim().split(/\s+/)[0] ||
+            'Invitado con cariño',
+          message: r.dedicationMessage!.trim(),
+          createdAt: r.createdAt,
+        })),
     [rsvpsWithMessages],
   );
 
   const showToast = (msg: string) => {
     setFeedback(msg);
     window.setTimeout(() => setFeedback(null), 3500);
+  };
+
+  const handleToggleDedicationVisibility = async (
+    id: string,
+    currentlyVisible: boolean,
+  ) => {
+    const nextVisible = !currentlyVisible;
+    const res = await fetch(`/api/admin/rsvps/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ showDedicationPublicly: nextVisible }),
+    });
+    if (res.ok) {
+      await refreshDashboard();
+      showToast(
+        nextVisible
+          ? 'Dedicatoria visible nuevamente en el mural.'
+          : 'Dedicatoria ocultada del mural público (se conserva en tu historial).',
+      );
+    }
   };
 
   const handleDeleteRsvp = async (id: string) => {
@@ -280,6 +309,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGiftDescription('');
     setGiftCategory('communal');
     setGiftTargetAmount('500000');
+    setGiftMaxUnits('1');
     setGiftImageUrl('/illustrations/gift-stroller.png');
     setGiftReferenceUrl('');
     setGiftSortOrder(String((data?.gifts.length ?? 0) + 1));
@@ -291,6 +321,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGiftDescription(gift.description);
     setGiftCategory(gift.category);
     setGiftTargetAmount(String(gift.targetAmount));
+    setGiftMaxUnits(String(Math.max(1, gift.maxUnits ?? 1)));
     setGiftImageUrl(gift.imageUrl);
     setGiftReferenceUrl(gift.referenceUrl || '');
     setGiftSortOrder(String(gift.sortOrder));
@@ -303,6 +334,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       description: giftDescription,
       category: giftCategory,
       targetAmount: Math.max(0, parseInt(giftTargetAmount, 10) || 0),
+      maxUnits:
+        giftCategory === 'individual'
+          ? Math.max(1, Math.min(50, parseInt(giftMaxUnits, 10) || 1))
+          : 1,
       imageUrl: giftImageUrl,
       referenceUrl: giftReferenceUrl.trim() || null,
       sortOrder: Math.max(0, parseInt(giftSortOrder, 10) || 0),
@@ -393,6 +428,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         mapsUrl,
         invitationPhrase,
         nequiNumber,
+        nequiQrUrl: nequiQrUrl.trim(),
         llaveBreB: nequiNumber,
         whatsappContact,
         communalShortfallNote: shortfallNote,
@@ -423,8 +459,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       'Dedicatoria',
       'Fecha',
     ];
-    const escapeCell = (val: string | number | boolean | null) =>
-      `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCell = (val: string | number | boolean | null) => {
+      const raw = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
 
     const rows = data.rsvps.map((r) =>
       [
@@ -764,28 +803,67 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {rsvpsWithMessages.map((rsvp) => (
-                    <div
-                      key={rsvp.id}
-                      className="p-3.5 rounded-2xl bg-white border border-sky-100 space-y-1"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-[#23394d]">
-                          {rsvp.guestName}
-                          {rsvp.publicDisplayAlias
-                            ? ` (en nube: "${rsvp.publicDisplayAlias}")`
-                            : ''}
-                        </span>
-                        <span className="text-[#6c8499] tabular-nums">
-                          WhatsApp: {rsvp.guestPhone}
-                          {rsvp.groupSlug ? ` · ${rsvp.groupSlug}` : ''}
-                        </span>
+                  {rsvpsWithMessages.map((rsvp) => {
+                    const isVisible = rsvp.showDedicationPublicly !== false;
+                    return (
+                      <div
+                        key={rsvp.id}
+                        className={`p-3.5 rounded-2xl border space-y-2 ${
+                          isVisible
+                            ? 'bg-white border-sky-100'
+                            : 'bg-slate-50/90 border-slate-200 opacity-85'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-[#23394d]">
+                              {rsvp.guestName}
+                              {rsvp.publicDisplayAlias
+                                ? ` (en nube: "${rsvp.publicDisplayAlias}")`
+                                : ''}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                isVisible
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {isVisible ? 'Visible en mural' : 'Oculto del mural'}
+                            </span>
+                          </div>
+                          <span className="text-[#6c8499] tabular-nums">
+                            WhatsApp: {rsvp.guestPhone}
+                            {rsvp.groupSlug ? ` · ${rsvp.groupSlug}` : ''}
+                          </span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <p className="text-sm italic text-[#23394d]">
+                            &ldquo;{rsvp.dedicationMessage}&rdquo;
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleToggleDedicationVisibility(rsvp.id, isVisible)
+                            }
+                            className="btn-cloud-secondary !min-h-[36px] text-xs !px-3 shrink-0 self-end sm:self-center"
+                          >
+                            {isVisible ? (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5 text-amber-700" />
+                                <span>Ocultar del mural</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3.5 h-3.5 text-[#5e9e88]" />
+                                <span>Mostrar en mural</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
-                      <p className="text-sm italic text-[#23394d]">
-                        &ldquo;{rsvp.dedicationMessage}&rdquo;
-                      </p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -836,9 +914,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="cloud-input"
                   >
                     <option value="communal">Comunitario (Granitos de arena)</option>
-                    <option value="individual">Individual (1 persona lo elige)</option>
+                    <option value="individual">Individual (1 o varios cupos)</option>
                   </select>
                 </div>
+
+                {giftCategory === 'individual' && (
+                  <div>
+                    <label className="block text-xs font-bold text-[#23394d] mb-1">
+                      Cupos / unidades disponibles (ej: 6 packs de pañales)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={giftMaxUnits}
+                      onChange={(e) => setGiftMaxUnits(e.target.value)}
+                      className="cloud-input tabular-nums"
+                    />
+                  </div>
+                )}
 
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
@@ -947,8 +1041,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div>
                             <h3 className="font-bold text-[#23394d]">{gift.title}</h3>
                             <p className="text-xs text-[#4e677d] tabular-nums">
-                              {gift.category === 'communal' ? 'Comunitario' : 'Individual'} · Meta:{' '}
-                              {formatCop(gift.targetAmount)} · Recaudado/Comprometido:{' '}
+                              {gift.category === 'communal'
+                                ? 'Comunitario'
+                                : (gift.maxUnits ?? 1) > 1
+                                  ? `Individual (${giftContributions.length}/${gift.maxUnits} cupos)`
+                                  : 'Individual'}{' '}
+                              · Meta: {formatCop(gift.targetAmount)} · Recaudado/Comprometido:{' '}
                               <strong>{formatCop(total)}</strong>
                             </p>
                           </div>
@@ -1324,6 +1422,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onChange={(e) => setWhatsappContact(e.target.value)}
                   className="cloud-input tabular-nums"
                 />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#23394d] mb-1">
+                  Imagen de código QR Nequi / Bre-B (opcional — URL https:// o /illustrations/...)
+                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    type="text"
+                    value={nequiQrUrl}
+                    onChange={(e) => setNequiQrUrl(e.target.value)}
+                    placeholder="https://... o /illustrations/qr-nequi.png"
+                    className="cloud-input flex-1 min-w-[220px]"
+                  />
+                  {nequiQrUrl.trim() && (
+                    <img
+                      src={nequiQrUrl.trim()}
+                      alt="Vista previa QR Nequi"
+                      className="w-14 h-14 rounded-xl border border-sky-200 bg-white object-contain p-1"
+                    />
+                  )}
+                </div>
               </div>
 
               <div className="sm:col-span-2">

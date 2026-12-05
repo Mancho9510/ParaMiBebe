@@ -17,18 +17,23 @@ interface OgImageAssets {
 
 let cachedAssetsPromise: Promise<OgImageAssets> | null = null;
 
-async function readPngAsDataUri(filename: string): Promise<string> {
-  const filePath = path.join(process.cwd(), 'public', 'illustrations', filename);
-  const buffer = await fs.readFile(filePath);
-  return `data:image/png;base64,${buffer.toString('base64')}`;
+async function readPngAsDataUri(relativePath: string, fallbackPath: string): Promise<string> {
+  const baseDir = path.join(process.cwd(), 'public', 'illustrations');
+  try {
+    const buffer = await fs.readFile(path.join(baseDir, relativePath));
+    return `data:image/png;base64,${buffer.toString('base64')}`;
+  } catch {
+    const buffer = await fs.readFile(path.join(baseDir, fallbackPath));
+    return `data:image/png;base64,${buffer.toString('base64')}`;
+  }
 }
 
 function getOgAssets(): Promise<OgImageAssets> {
   if (!cachedAssetsPromise) {
     cachedAssetsPromise = Promise.all([
-      readPngAsDataUri('stork-frame-1.png'),
-      readPngAsDataUri('cloud-fluffy-1.png'),
-      readPngAsDataUri('cloud-fluffy-2.png'),
+      readPngAsDataUri(path.join('og', 'stork-og.png'), 'stork-frame-1.png'),
+      readPngAsDataUri(path.join('og', 'cloud-1-og.png'), 'cloud-fluffy-1.png'),
+      readPngAsDataUri(path.join('og', 'cloud-2-og.png'), 'cloud-fluffy-2.png'),
     ]).then(([storkDataUri, cloudOneDataUri, cloudTwoDataUri]) => ({
       storkDataUri,
       cloudOneDataUri,
@@ -339,7 +344,7 @@ export async function GET(request: NextRequest) {
 
   imageResponse.headers.set(
     'Cache-Control',
-    'public, max-age=300, s-maxage=300, stale-while-revalidate=600',
+    'public, max-age=600, s-maxage=86400, stale-while-revalidate=604800',
   );
   return imageResponse;
 }

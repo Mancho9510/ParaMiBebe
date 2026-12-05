@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  MessageCircle,
+  QrCode,
   Sparkles,
 } from 'lucide-react';
-import { formatCop } from '@/lib/format';
+import { buildWhatsappUrl, formatCop } from '@/lib/format';
 import type { GiftSuggestionLink } from '@/lib/gift-recommendations';
 import type {
   CommunalAllocationResult,
@@ -24,6 +26,8 @@ interface SandPaintedGiftCardProps {
   contributionAmount: number;
   deliveryMethod: DeliveryMethod;
   nequiNumber: string;
+  nequiQrUrl?: string;
+  whatsappContact?: string;
   shortfallNote: string;
   otherAvailableCommunalGifts: PublicGift[];
   overflowAllocations: CommunalAllocationResult[];
@@ -77,6 +81,8 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
   contributionAmount,
   deliveryMethod,
   nequiNumber,
+  nequiQrUrl,
+  whatsappContact,
   shortfallNote,
   otherAvailableCommunalGifts,
   overflowAllocations,
@@ -227,6 +233,8 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
           <img
             src={gift.imageUrl}
             alt={gift.title}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-contain grayscale opacity-28 sepia-[0.25]"
           />
 
@@ -241,6 +249,8 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
               src={gift.imageUrl}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-contain"
             />
           </div>
@@ -397,8 +407,19 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
                   >
                     <ExternalLink className="w-3.5 h-3.5 text-[#5a9fd4] shrink-0 mt-0.5" />
                     <span className="leading-tight">
-                      <span className="block text-xs font-bold text-[#23394d]">
-                        {item.label}
+                      <span className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#23394d]">
+                        <span>{item.label}</span>
+                        {item.store && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              item.store === 'MercadoLibre CO'
+                                ? 'bg-[#fbf5ea] text-[#8a5d22] border border-[#e9c68a]/80'
+                                : 'bg-white text-[#3d7fb4] border border-sky-200'
+                            }`}
+                          >
+                            {item.store}
+                          </span>
+                        )}
                       </span>
                       <span className="block text-[11px] text-[#4e677d]">
                         {item.subtitle}
@@ -564,32 +585,77 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
           </div>
 
           {deliveryMethod === 'nequi_llave' && (
-            <div className="p-3.5 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a]/70 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold text-[#8a5d22]">
-                  Nequi y Llave Bre-B de los papás (0% comisiones):
-                </p>
-                <p className="text-base font-bold text-[#23394d] tabular-nums mt-0.5">
-                  {nequiNumber}
-                </p>
+            <div className="p-3.5 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a]/70 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-[#8a5d22]">
+                    Nequi y Llave Bre-B de los papás (0% comisiones):
+                  </p>
+                  <p className="text-base font-bold text-[#23394d] tabular-nums mt-0.5">
+                    {nequiNumber}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyNequi}
+                    className="btn-cloud-secondary !min-h-[42px] text-xs !px-4"
+                  >
+                    {copiedNequi ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#5e9e88]" />
+                        <span>¡Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                        <span>Copiar número</span>
+                      </>
+                    )}
+                  </button>
+                  {whatsappContact && (
+                    <a
+                      href={buildWhatsappUrl(
+                        whatsappContact,
+                        `Hola Germán y Diana, adjunto mi comprobante de aporte para "${gift.title}" en el Baby Shower de Gabriel Eduardo.`,
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-cloud-secondary !min-h-[42px] text-xs !px-3.5"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-[#5e9e88]" />
+                      <span>Enviar comprobante</span>
+                    </a>
+                  )}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyNequi}
-                className="btn-cloud-secondary !min-h-[42px] text-xs !px-4"
-              >
-                {copiedNequi ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#5e9e88]" />
-                    <span>¡Copiado!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-[#5a9fd4]" />
-                    <span>Copiar número</span>
-                  </>
-                )}
-              </button>
+
+              {nequiQrUrl && (
+                <div className="pt-2.5 border-t border-[#e9c68a]/50 flex flex-wrap items-center gap-3">
+                  <img
+                    src={nequiQrUrl}
+                    alt="Código QR Nequi / Bre-B de los papás"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-24 h-24 rounded-xl bg-white p-1 border border-[#e9c68a] object-contain"
+                  />
+                  <div className="text-xs text-[#6f4b1d] space-y-1">
+                    <p className="font-bold flex items-center gap-1">
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>Escanea el código QR desde Nequi / Bre-B</span>
+                    </p>
+                    <a
+                      href={nequiQrUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-[#3d7fb4] hover:underline"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Ver QR en tamaño grande</span>
+                    </a>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

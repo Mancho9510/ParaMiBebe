@@ -29,12 +29,17 @@ export async function generateMetadata({
     ? `Invitación especial para ${bootstrap.group.groupName} al Baby Shower de ${bootstrap.settings.babyName}`
     : `Invitación al Baby Shower de ${bootstrap.settings.babyName}`;
 
+  const canonicalPath = bootstrap.group
+    ? `/?grupo=${encodeURIComponent(bootstrap.group.slug)}`
+    : '/';
+
   return {
     title,
     description,
     openGraph: {
       title,
       description,
+      url: canonicalPath,
       type: 'website',
       locale: 'es_CO',
       images: [

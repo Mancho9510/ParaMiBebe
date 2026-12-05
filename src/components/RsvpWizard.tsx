@@ -17,8 +17,10 @@ import {
   MessageCircle,
   Minus,
   Plus,
+  QrCode,
   Sparkles,
   UserCheck,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
@@ -85,6 +87,83 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
   const [dedicationMessage, setDedicationMessage] = useState('');
   const [publicDisplayAlias, setPublicDisplayAlias] = useState('');
+  const [websiteTrap, setWebsiteTrap] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const [draftRestored, setDraftRestored] = useState(false);
+
+  const draftStorageKey = `gabriel_rsvp_draft_v1:${group?.slug || 'general'}`;
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(draftStorageKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as {
+        step?: number;
+        guestName?: string;
+        guestPhone?: string;
+        attending?: boolean;
+        alreadyRegisteredByFamily?: boolean;
+        adultsCount?: number;
+        childrenCount?: number;
+        companionNames?: string[];
+        extraCompanionsNote?: string;
+        giftMode?: GiftMode;
+        selectedGiftId?: string | null;
+        contributionAmount?: number;
+        overflowTarget?: string;
+        deliveryMethod?: DeliveryMethod;
+        customGiftNote?: string;
+        dedicationMessage?: string;
+        publicDisplayAlias?: string;
+      };
+
+      const hasMeaningfulInput = Boolean(
+        saved.guestName?.trim() ||
+          saved.guestPhone?.trim() ||
+          saved.dedicationMessage?.trim() ||
+          saved.selectedGiftId ||
+          (saved.step && saved.step > 1),
+      );
+      if (!hasMeaningfulInput) return;
+
+      if (typeof saved.step === 'number' && saved.step >= 1 && saved.step <= 4) {
+        setStep(saved.step);
+      }
+      if (typeof saved.guestName === 'string') setGuestName(saved.guestName);
+      if (typeof saved.guestPhone === 'string') setGuestPhone(saved.guestPhone);
+      if (typeof saved.attending === 'boolean') setAttending(saved.attending);
+      if (typeof saved.alreadyRegisteredByFamily === 'boolean') {
+        setAlreadyRegisteredByFamily(saved.alreadyRegisteredByFamily);
+      }
+      if (typeof saved.adultsCount === 'number') setAdultsCount(saved.adultsCount);
+      if (typeof saved.childrenCount === 'number') setChildrenCount(saved.childrenCount);
+      if (Array.isArray(saved.companionNames)) setCompanionNames(saved.companionNames);
+      if (typeof saved.extraCompanionsNote === 'string') {
+        setExtraCompanionsNote(saved.extraCompanionsNote);
+      }
+      if (saved.giftMode) setGiftMode(saved.giftMode);
+      if (saved.selectedGiftId !== undefined) setSelectedGiftId(saved.selectedGiftId);
+      if (typeof saved.contributionAmount === 'number') {
+        setContributionAmount(saved.contributionAmount);
+      }
+      if (typeof saved.overflowTarget === 'string') setOverflowTarget(saved.overflowTarget);
+      if (saved.deliveryMethod) setDeliveryMethod(saved.deliveryMethod);
+      if (typeof saved.customGiftNote === 'string') setCustomGiftNote(saved.customGiftNote);
+      if (typeof saved.dedicationMessage === 'string') {
+        setDedicationMessage(saved.dedicationMessage);
+      }
+      if (typeof saved.publicDisplayAlias === 'string') {
+        setPublicDisplayAlias(saved.publicDisplayAlias);
+      }
+      setDraftRestored(true);
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+  }, [draftStorageKey]);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -94,15 +173,157 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     overflowToEnvelope: number;
   } | null>(null);
   const [copiedNequi, setCopiedNequi] = useState(false);
+  const [communalFilter, setCommunalFilter] = useState<
+    'all' | 'available' | 'almost' | 'care' | 'travel'
+  >('all');
+  const [individualFilter, setIndividualFilter] = useState<
+    'all' | 'available' | 'multi' | 'care' | 'play'
+  >('all');
 
+  useEffect(() => {
+    if (submittedResult) return;
+    try {
+      const payload = {
+        step,
+        guestName,
+        guestPhone,
+        attending,
+        alreadyRegisteredByFamily,
+        adultsCount,
+        childrenCount,
+        companionNames,
+        extraCompanionsNote,
+        giftMode,
+        selectedGiftId,
+        contributionAmount,
+        overflowTarget,
+        deliveryMethod,
+        customGiftNote,
+        dedicationMessage,
+        publicDisplayAlias,
+      };
+      window.sessionStorage.setItem(draftStorageKey, JSON.stringify(payload));
+    } catch {
+      // Ignorar
+    }
+  }, [
+    submittedResult,
+    draftStorageKey,
+    step,
+    guestName,
+    guestPhone,
+    attending,
+    alreadyRegisteredByFamily,
+    adultsCount,
+    childrenCount,
+    companionNames,
+    extraCompanionsNote,
+    giftMode,
+    selectedGiftId,
+    contributionAmount,
+    overflowTarget,
+    deliveryMethod,
+    customGiftNote,
+    dedicationMessage,
+    publicDisplayAlias,
+  ]);
+
+  const clearDraftAndReset = () => {
+    try {
+      window.sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignorar
+    }
+    setStep(1);
+    setGuestName('');
+    setGuestPhone('');
+    setAttending(true);
+    setAlreadyRegisteredByFamily(false);
+    setAdultsCount(1);
+    setChildrenCount(0);
+    setCompanionNames([]);
+    setExtraCompanionsNote('');
+    setGiftMode('communal');
+    setSelectedGiftId(null);
+    setContributionAmount(100000);
+    setDeliveryMethod('nequi_llave');
+    setCustomGiftNote('');
+    setDedicationMessage('');
+    setPublicDisplayAlias('');
+    setErrorMsg(null);
+    setDraftRestored(false);
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      setIdempotencyKey(crypto.randomUUID());
+    }
+  };
+
+  const handleRegisterAnother = async () => {
+    onCloudTransition(() => {
+      setSubmittedResult(null);
+      clearDraftAndReset();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    await onRefreshData();
+  };
+
+  // Orden inteligente: primero los regalos disponibles y al final los completados al 100%
   const communalGifts = useMemo(
-    () => gifts.filter((g) => g.category === 'communal'),
+    () =>
+      gifts
+        .filter((g) => g.category === 'communal')
+        .sort((a, b) => {
+          const aFull = a.targetAmount > 0 && a.remainingAmount <= 0 ? 1 : 0;
+          const bFull = b.targetAmount > 0 && b.remainingAmount <= 0 ? 1 : 0;
+          if (aFull !== bFull) return aFull - bFull;
+          return a.sortOrder - b.sortOrder;
+        }),
     [gifts],
   );
   const individualGifts = useMemo(
-    () => gifts.filter((g) => g.category === 'individual'),
+    () =>
+      gifts
+        .filter((g) => g.category === 'individual')
+        .sort((a, b) => {
+          const aDone = a.isReserved ? 1 : 0;
+          const bDone = b.isReserved ? 1 : 0;
+          if (aDone !== bDone) return aDone - bDone;
+          return a.sortOrder - b.sortOrder;
+        }),
     [gifts],
   );
+
+  const filteredCommunalGifts = useMemo(() => {
+    return communalGifts.filter((g) => {
+      const isFull = g.targetAmount > 0 && g.remainingAmount <= 0;
+      if (communalFilter === 'available') return !isFull;
+      if (communalFilter === 'almost') return !isFull && g.progressPercent >= 50;
+      if (communalFilter === 'care') {
+        return /extractor|esterilizador|monitor|portabeb|baño|salud/i.test(
+          `${g.title} ${g.description}`,
+        );
+      }
+      if (communalFilter === 'travel') {
+        return /coche|cuna|silla|paseo|carro/i.test(`${g.title} ${g.description}`);
+      }
+      return true;
+    });
+  }, [communalGifts, communalFilter]);
+
+  const filteredIndividualGifts = useMemo(() => {
+    return individualGifts.filter((g) => {
+      if (individualFilter === 'available') return !g.isReserved;
+      if (individualFilter === 'multi') return g.maxUnits > 1;
+      if (individualFilter === 'care') {
+        return /tetero|pañal|pañito|leche|baño|salud|canasta|sábanas/i.test(
+          `${g.title} ${g.description}`,
+        );
+      }
+      if (individualFilter === 'play') {
+        return /gimnasio|juguete|estimulaci/i.test(`${g.title} ${g.description}`);
+      }
+      return true;
+    });
+  }, [individualGifts, individualFilter]);
 
   const selectedGift = useMemo(
     () => gifts.find((g) => g.id === selectedGiftId) ?? null,
@@ -289,6 +510,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         body: JSON.stringify({
           guestName: guestName.trim(),
           guestPhone: guestPhone.trim(),
+          website: websiteTrap,
+          idempotencyKey,
           attending: alreadyRegisteredByFamily ? true : attending,
           alreadyRegisteredByFamily,
           adultsCount: alreadyRegisteredByFamily
@@ -346,6 +569,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           await onRefreshData();
           setSelectedGiftId(null);
           setStep(3);
+          if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+            setIdempotencyKey(crypto.randomUUID());
+          }
         }
         setErrorMsg(
           data.error || 'No pudimos guardar tu confirmación. Intenta de nuevo.',
@@ -353,6 +579,13 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         setSubmitting(false);
         return;
       }
+
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        // Ignorar
+      }
+      setDraftRestored(false);
 
       onCloudTransition(() => {
         setSubmittedResult({
@@ -548,32 +781,59 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         </div>
 
         {(giftMode === 'communal' || giftMode === 'envelope') && (
-          <div className="mt-4 p-4 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a]/80 text-left flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold text-[#8a5d22]">
-                Si deseas transferir por Nequi o Llave Bre-B:
-              </p>
-              <p className="text-lg font-bold text-[#23394d] tabular-nums">
-                {settings.nequiNumber}
-              </p>
+          <div className="mt-4 p-4 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a]/80 text-left space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-[#8a5d22]">
+                  Si deseas transferir por Nequi o Llave Bre-B:
+                </p>
+                <p className="text-lg font-bold text-[#23394d] tabular-nums">
+                  {settings.nequiNumber}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyNequi}
+                className="btn-cloud-secondary !min-h-[42px] text-xs !px-4"
+              >
+                {copiedNequi ? (
+                  <>
+                    <Check className="w-4 h-4 text-[#5e9e88]" />
+                    <span>¡Copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 text-[#5a9fd4]" />
+                    <span>Copiar Nequi / Llave</span>
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleCopyNequi}
-              className="btn-cloud-secondary !min-h-[42px] text-xs !px-4"
-            >
-              {copiedNequi ? (
-                <>
-                  <Check className="w-4 h-4 text-[#5e9e88]" />
-                  <span>¡Copiado!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4 text-[#5a9fd4]" />
-                  <span>Copiar Nequi / Llave</span>
-                </>
-              )}
-            </button>
+
+            {settings.nequiQrUrl && (
+              <div className="pt-2.5 border-t border-[#e9c68a]/50 flex flex-wrap items-center gap-3">
+                <img
+                  src={settings.nequiQrUrl}
+                  alt="Código QR Nequi / Bre-B de los papás"
+                  className="w-24 h-24 rounded-xl bg-white p-1 border border-[#e9c68a] object-contain"
+                />
+                <div className="text-xs text-[#6f4b1d] space-y-1">
+                  <p className="font-bold flex items-center gap-1">
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>Escanea el código QR desde Nequi / Bre-B</span>
+                  </p>
+                  <a
+                    href={settings.nequiQrUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-[#3d7fb4] hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Ver QR en tamaño grande</span>
+                  </a>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -598,6 +858,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               <span>Ver mi nubecita en el Mural</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleRegisterAnother}
+            className="btn-cloud-secondary text-sm"
+          >
+            <UserPlus className="w-4 h-4 text-[#5e9e88]" />
+            <span>Registrar otro aporte o familiar</span>
+          </button>
 
           <button
             type="button"
@@ -708,6 +977,30 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
       {/* Formulario principal paso a paso */}
       <form onSubmit={handleSubmit} className="watercolor-card p-5 sm:p-8 relative">
+        <input
+          type="text"
+          name="website"
+          value={websiteTrap}
+          onChange={(e) => setWebsiteTrap(e.target.value)}
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          className="hidden"
+        />
+        {draftRestored && (
+          <div className="mb-4 p-3 rounded-2xl bg-sky-50/90 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#23394d]">
+            <span className="font-semibold">
+              Recuperamos tu progreso guardado automáticamente.
+            </span>
+            <button
+              type="button"
+              onClick={clearDraftAndReset}
+              className="font-bold text-[#3d7fb4] hover:underline cursor-pointer"
+            >
+              Empezar en blanco
+            </button>
+          </div>
+        )}
         <Cloud
           aria-hidden="true"
           className="hidden sm:block absolute top-5 right-6 w-8 h-8 text-sky-200/70 animate-cloud-slow"
@@ -1091,12 +1384,48 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
             {giftMode === 'communal' && (
               <div className="space-y-4">
-                {communalGifts.length === 0 ? (
-                  <p className="text-sm text-[#4e677d] py-4 text-center">
-                    Pronto agregaremos más regalos comunitarios aquí.
-                  </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all' as const, label: 'Todos' },
+                    { id: 'available' as const, label: 'Disponibles' },
+                    { id: 'almost' as const, label: 'Casi completos' },
+                    { id: 'care' as const, label: 'Lactancia y Cuidado' },
+                    { id: 'travel' as const, label: 'Paseo y Sueño' },
+                  ].map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setCommunalFilter(pill.id)}
+                      className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                        communalFilter === pill.id
+                          ? 'bg-[#23394d] text-white border-[#23394d]'
+                          : 'bg-white text-[#4e677d] border-sky-200 hover:border-[#5a9fd4]'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredCommunalGifts.length === 0 ? (
+                  <div className="py-6 text-center space-y-2">
+                    <p className="text-sm text-[#4e677d]">
+                      {communalGifts.length === 0
+                        ? 'Pronto agregaremos más regalos comunitarios aquí.'
+                        : 'No hay regalos en este filtro ahora mismo.'}
+                    </p>
+                    {communalGifts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCommunalFilter('all')}
+                        className="btn-cloud-secondary !min-h-[38px] text-xs"
+                      >
+                        Ver todos los regalos
+                      </button>
+                    )}
+                  </div>
                 ) : (
-                  communalGifts.map((gift) => (
+                  filteredCommunalGifts.map((gift) => (
                     <SandPaintedGiftCard
                       key={gift.id}
                       gift={gift}
@@ -1104,6 +1433,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       contributionAmount={contributionAmount}
                       deliveryMethod={deliveryMethod}
                       nequiNumber={settings.nequiNumber}
+                      nequiQrUrl={settings.nequiQrUrl}
+                      whatsappContact={settings.whatsappContact}
                       shortfallNote={settings.communalShortfallNote}
                       otherAvailableCommunalGifts={otherAvailableCommunalGifts}
                       overflowAllocations={
@@ -1131,112 +1462,188 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               </div>
             )}
 
-            {/* Regalos Individuales con opciones recomendadas del mercado */}
+            {/* Regalos Individuales con opciones recomendadas del mercado y cupos múltiples */}
             {giftMode === 'individual' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {individualGifts.map((gift) => {
-                  const isSelected = selectedGiftId === gift.id;
-                  const suggestions = getGiftSuggestions(gift.id, gift.referenceUrl);
-
-                  return (
-                    <div
-                      key={gift.id}
-                      className={`watercolor-card p-5 flex flex-col justify-between transition-all ${
-                        gift.isReserved
-                          ? 'opacity-70 bg-slate-50/80'
-                          : isSelected
-                            ? 'border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25'
-                            : 'hover:border-[#5a9fd4]/50'
+              <div className="space-y-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all' as const, label: 'Todos' },
+                    { id: 'available' as const, label: 'Disponibles' },
+                    { id: 'multi' as const, label: 'Varios cupos (consumibles)' },
+                    { id: 'care' as const, label: 'Alimentación y Cuidado' },
+                    { id: 'play' as const, label: 'Estimulación' },
+                  ].map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setIndividualFilter(pill.id)}
+                      className={`min-h-[36px] px-3.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                        individualFilter === pill.id
+                          ? 'bg-[#23394d] text-white border-[#23394d]'
+                          : 'bg-white text-[#4e677d] border-sky-200 hover:border-[#5a9fd4]'
                       }`}
                     >
-                      <div>
-                        <div className="h-44 sm:h-48 w-full flex items-center justify-center mb-3">
-                          <img
-                            src={gift.imageUrl}
-                            alt={gift.title}
-                            className={`w-full h-full object-contain ${
-                              gift.isReserved ? 'grayscale opacity-45' : ''
-                            }`}
-                          />
-                        </div>
-                        <h4 className="font-storybook text-2xl font-bold text-[#23394d] leading-tight">
-                          {gift.title}
-                        </h4>
-                        <p className="text-xs sm:text-sm text-[#4e677d] mt-1">
-                          {gift.description}
-                        </p>
-                        {gift.targetAmount > 0 && (
-                          <p className="text-xs font-bold text-[#3d7fb4] mt-2 tabular-nums">
-                            Valor aprox.: {formatCop(gift.targetAmount)}
-                          </p>
-                        )}
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
 
-                        {suggestions.length > 0 && !gift.isReserved && (
-                          <div className="mt-3 pt-2.5 border-t border-sky-100/80 space-y-1.5">
-                            <p className="text-[10px] font-bold uppercase tracking-wide text-[#6c8499]">
-                              Opciones sugeridas:
-                            </p>
-                            <div className="flex flex-col gap-1.5">
-                              {suggestions.map((s) => (
-                                <a
-                                  key={s.url}
-                                  href={s.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="px-2.5 py-1.5 rounded-xl bg-sky-50/80 hover:bg-sky-100 border border-sky-200/70 flex items-start gap-1.5 text-left transition-colors"
-                                >
-                                  <ExternalLink className="w-3.5 h-3.5 text-[#5a9fd4] shrink-0 mt-0.5" />
-                                  <span className="leading-tight">
-                                    <span className="block text-[11px] font-bold text-[#23394d]">
-                                      {s.label}
-                                    </span>
-                                    <span className="block text-[10px] text-[#4e677d]">
-                                      {s.subtitle}
-                                    </span>
-                                  </span>
-                                </a>
-                              ))}
+                {filteredIndividualGifts.length === 0 ? (
+                  <div className="py-6 text-center space-y-2">
+                    <p className="text-sm text-[#4e677d]">
+                      No hay regalos en este filtro ahora mismo.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setIndividualFilter('all')}
+                      className="btn-cloud-secondary !min-h-[38px] text-xs"
+                    >
+                      Ver todos los regalos
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {filteredIndividualGifts.map((gift) => {
+                      const isSelected = selectedGiftId === gift.id;
+                      const suggestions = getGiftSuggestions(gift.id, gift.referenceUrl);
+
+                      return (
+                        <div
+                          key={gift.id}
+                          className={`watercolor-card p-5 flex flex-col justify-between transition-all ${
+                            gift.isReserved
+                              ? 'opacity-70 bg-slate-50/80'
+                              : isSelected
+                                ? 'border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25'
+                                : 'hover:border-[#5a9fd4]/50'
+                          }`}
+                        >
+                          <div>
+                            <div className="h-44 sm:h-48 w-full flex items-center justify-center mb-3">
+                              <img
+                                src={gift.imageUrl}
+                                alt={gift.title}
+                                loading="lazy"
+                                decoding="async"
+                                className={`w-full h-full object-contain ${
+                                  gift.isReserved ? 'grayscale opacity-45' : ''
+                                }`}
+                              />
                             </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="mt-3 pt-3 border-t border-sky-100 flex flex-wrap items-center gap-2">
-                        {gift.isReserved ? (
-                          <span className="w-full py-2.5 px-3 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#3b6657] text-center">
-                            ¡Ya fue elegido con mucho cariño!
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setErrorMsg(null);
-                              setSelectedGiftId(gift.id);
-                            }}
-                            className={
-                              isSelected
-                                ? 'btn-cloud-primary !min-h-[44px] text-xs flex-1'
-                                : 'btn-cloud-secondary !min-h-[44px] text-xs flex-1'
-                            }
-                          >
-                            {isSelected ? (
-                              <>
-                                <ToyBlockIcon tone="light" className="w-4 h-4 shrink-0" />
-                                <span>Elegido por ti</span>
-                                <Check className="w-4 h-4 shrink-0" />
-                              </>
-                            ) : (
-                              <>
-                                <ToyBlockIcon className="w-4 h-4 shrink-0" />
-                                <span>Elegir este regalo</span>
-                              </>
+                            <h4 className="font-storybook text-2xl font-bold text-[#23394d] leading-tight">
+                              {gift.title}
+                            </h4>
+                            <p className="text-xs sm:text-sm text-[#4e677d] mt-1">
+                              {gift.description}
+                            </p>
+                            {gift.targetAmount > 0 && (
+                              <p className="text-xs font-bold text-[#3d7fb4] mt-2 tabular-nums">
+                                Valor aprox.: {formatCop(gift.targetAmount)}
+                              </p>
                             )}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+
+                            {gift.maxUnits > 1 && (
+                              <div className="mt-2.5 space-y-1">
+                                <div className="flex items-center justify-between text-[11px] font-bold text-[#3d7fb4] tabular-nums">
+                                  <span>
+                                    {gift.isReserved
+                                      ? `¡${gift.maxUnits} de ${gift.maxUnits} cupos elegidos!`
+                                      : `Quedan ${gift.remainingUnits} de ${gift.maxUnits} cupos disponibles`}
+                                  </span>
+                                  <span>{gift.progressPercent}%</span>
+                                </div>
+                                <div className="h-2 w-full rounded-full bg-sky-100 overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full bg-gradient-to-r from-[#85bbe6] to-[#5e9e88] transition-[width] duration-400"
+                                    style={{ width: `${gift.progressPercent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {suggestions.length > 0 && !gift.isReserved && (
+                              <div className="mt-3 pt-2.5 border-t border-sky-100/80 space-y-1.5">
+                                <p className="text-[10px] font-bold uppercase tracking-wide text-[#6c8499]">
+                                  Opciones sugeridas:
+                                </p>
+                                <div className="flex flex-col gap-1.5">
+                                  {suggestions.map((s) => (
+                                    <a
+                                      key={s.url}
+                                      href={s.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-2.5 py-1.5 rounded-xl bg-sky-50/80 hover:bg-sky-100 border border-sky-200/70 flex items-start gap-1.5 text-left transition-colors"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5 text-[#5a9fd4] shrink-0 mt-0.5" />
+                                      <span className="leading-tight">
+                                        <span className="flex flex-wrap items-center gap-1 text-[11px] font-bold text-[#23394d]">
+                                          <span>{s.label}</span>
+                                          {s.store && (
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                                                s.store === 'MercadoLibre CO'
+                                                  ? 'bg-[#fbf5ea] text-[#8a5d22] border border-[#e9c68a]/80'
+                                                  : 'bg-white text-[#3d7fb4] border border-sky-200'
+                                              }`}
+                                            >
+                                              {s.store}
+                                            </span>
+                                          )}
+                                        </span>
+                                        <span className="block text-[10px] text-[#4e677d]">
+                                          {s.subtitle}
+                                        </span>
+                                      </span>
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="mt-3 pt-3 border-t border-sky-100 flex flex-wrap items-center gap-2">
+                            {gift.isReserved ? (
+                              <span className="w-full py-2.5 px-3 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#3b6657] text-center">
+                                {gift.maxUnits > 1
+                                  ? `¡Los ${gift.maxUnits} cupos ya fueron elegidos con cariño!`
+                                  : '¡Ya fue elegido con mucho cariño!'}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setErrorMsg(null);
+                                  setSelectedGiftId(gift.id);
+                                }}
+                                className={
+                                  isSelected
+                                    ? 'btn-cloud-primary !min-h-[44px] text-xs flex-1'
+                                    : 'btn-cloud-secondary !min-h-[44px] text-xs flex-1'
+                                }
+                              >
+                                {isSelected ? (
+                                  <>
+                                    <ToyBlockIcon tone="light" className="w-4 h-4 shrink-0" />
+                                    <span>Elegido por ti</span>
+                                    <Check className="w-4 h-4 shrink-0" />
+                                  </>
+                                ) : (
+                                  <>
+                                    <ToyBlockIcon className="w-4 h-4 shrink-0" />
+                                    <span>
+                                      {gift.maxUnits > 1 ? 'Apartar 1 cupo' : 'Elegir este regalo'}
+                                    </span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1249,23 +1656,66 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   Si prefieres obsequiar un detalle libre, puedes llevar tu sobre el día del baby shower o enviarlo sin comisiones por Nequi / Llave Bre-B al{' '}
                   <strong className="text-[#23394d] tabular-nums">{settings.nequiNumber}</strong>.
                 </p>
-                <button
-                  type="button"
-                  onClick={handleCopyNequi}
-                  className="btn-cloud-secondary !min-h-[44px] text-xs"
-                >
-                  {copiedNequi ? (
-                    <>
-                      <Check className="w-4 h-4 text-[#5e9e88]" />
-                      <span>¡Número copiado!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4 text-[#5a9fd4]" />
-                      <span>Copiar Nequi / Llave ({settings.nequiNumber})</span>
-                    </>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyNequi}
+                    className="btn-cloud-secondary !min-h-[44px] text-xs"
+                  >
+                    {copiedNequi ? (
+                      <>
+                        <Check className="w-4 h-4 text-[#5e9e88]" />
+                        <span>¡Número copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 text-[#5a9fd4]" />
+                        <span>Copiar Nequi / Llave ({settings.nequiNumber})</span>
+                      </>
+                    )}
+                  </button>
+                  {settings.whatsappContact && (
+                    <a
+                      href={buildWhatsappUrl(
+                        settings.whatsappContact,
+                        'Hola Germán y Diana, adjunto mi comprobante de Lluvia de Sobres para Gabriel Eduardo.',
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-cloud-secondary !min-h-[44px] text-xs"
+                    >
+                      <MessageCircle className="w-4 h-4 text-[#5e9e88]" />
+                      <span>Enviar comprobante</span>
+                    </a>
                   )}
-                </button>
+                </div>
+
+                {settings.nequiQrUrl && (
+                  <div className="pt-3 border-t border-[#e9c68a]/50 flex flex-wrap items-center gap-3">
+                    <img
+                      src={settings.nequiQrUrl}
+                      alt="Código QR Nequi / Bre-B de los papás"
+                      loading="lazy"
+                      decoding="async"
+                      className="w-28 h-28 rounded-xl bg-white p-1 border border-[#e9c68a] object-contain"
+                    />
+                    <div className="text-xs text-[#6f4b1d] space-y-1">
+                      <p className="font-bold flex items-center gap-1">
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>También puedes escanear el código QR</span>
+                      </p>
+                      <a
+                        href={settings.nequiQrUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-bold text-[#3d7fb4] hover:underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Abrir QR en grande</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

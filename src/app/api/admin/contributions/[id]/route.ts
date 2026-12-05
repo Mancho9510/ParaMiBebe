@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { handleApiError } from '@/lib/api-helpers';
-import { isAdminAuthenticated, unauthorizedResponse } from '@/lib/auth';
+import {
+  forbiddenOriginResponse,
+  isAdminAuthenticated,
+  isSameOriginRequest,
+  unauthorizedResponse,
+} from '@/lib/auth';
 import { deleteContribution, updateContributionStatus } from '@/lib/db';
 
 const statusSchema = z.object({
@@ -13,6 +18,9 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
     if (!(await isAdminAuthenticated())) {
       return unauthorizedResponse();
     }
@@ -27,10 +35,13 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
     if (!(await isAdminAuthenticated())) {
       return unauthorizedResponse();
     }

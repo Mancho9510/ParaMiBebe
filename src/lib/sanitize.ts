@@ -68,7 +68,12 @@ export function sanitizeGiftForPublic(
   const giftContributions = contributions.filter((c) => c.giftId === gift.id);
 
   if (gift.category === 'individual') {
-    const isReserved = giftContributions.length > 0;
+    const maxUnits = Math.max(1, gift.maxUnits ?? 1);
+    const reservedUnits = giftContributions.length;
+    const remainingUnits = Math.max(0, maxUnits - reservedUnits);
+    const isReserved = reservedUnits >= maxUnits;
+    const clampedUnits = Math.min(maxUnits, reservedUnits);
+
     return {
       id: gift.id,
       title: gift.title,
@@ -78,12 +83,15 @@ export function sanitizeGiftForPublic(
       imageUrl: gift.imageUrl,
       referenceUrl: gift.referenceUrl,
       sortOrder: gift.sortOrder,
-      collectedAmount: isReserved ? gift.targetAmount : 0,
-      remainingAmount: isReserved ? 0 : gift.targetAmount,
-      progressPercent: isReserved ? 100 : 0,
-      contributorsCount: isReserved ? 1 : 0,
-      hasContributors: isReserved,
+      collectedAmount: clampedUnits * gift.targetAmount,
+      remainingAmount: remainingUnits * gift.targetAmount,
+      progressPercent: Math.min(100, Math.round((reservedUnits / maxUnits) * 100)),
+      contributorsCount: reservedUnits,
+      hasContributors: reservedUnits > 0,
       isReserved,
+      maxUnits,
+      reservedUnits,
+      remainingUnits,
     };
   }
 
@@ -94,6 +102,7 @@ export function sanitizeGiftForPublic(
   const safeTarget = Math.max(1, gift.targetAmount || 1);
   const progressPercent = Math.min(100, Math.round((collectedAmount / safeTarget) * 100));
   const remainingAmount = Math.max(0, gift.targetAmount - collectedAmount);
+  const isReserved = gift.targetAmount > 0 && collectedAmount >= gift.targetAmount;
 
   return {
     id: gift.id,
@@ -109,7 +118,10 @@ export function sanitizeGiftForPublic(
     progressPercent,
     contributorsCount: giftContributions.length,
     hasContributors: giftContributions.length > 0,
-    isReserved: gift.targetAmount > 0 && collectedAmount >= gift.targetAmount,
+    isReserved,
+    maxUnits: 1,
+    reservedUnits: isReserved ? 1 : 0,
+    remainingUnits: isReserved ? 0 : 1,
   };
 }
 
@@ -125,9 +137,9 @@ export function sanitizeBootstrapForPublic(
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((gift) => sanitizeGiftForPublic(gift, state.contributions));
 
-  // Todos los mensajes escritos por los invitados son visibles en el mural sin PII
+  // Todos los mensajes visibles salvo los ocultados manualmente desde el Panel de Papás
   const wishes: PublicWish[] = state.rsvps
-    .filter((r) => Boolean(r.dedicationMessage?.trim()))
+    .filter((r) => r.showDedicationPublicly !== false && Boolean(r.dedicationMessage?.trim()))
     .map((r) => ({
       id: r.id,
       displayAlias:
@@ -149,6 +161,7 @@ export function sanitizeBootstrapForPublic(
       locationAddress: state.settings.locationAddress,
       mapsUrl: state.settings.mapsUrl,
       nequiNumber: state.settings.nequiNumber,
+      nequiQrUrl: state.settings.nequiQrUrl || '',
       llaveBreB: state.settings.llaveBreB,
       whatsappContact: state.settings.whatsappContact,
       communalShortfallNote: state.settings.communalShortfallNote,

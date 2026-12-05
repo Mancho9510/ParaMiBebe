@@ -241,6 +241,8 @@ export const CloudWishesMural: React.FC<CloudWishesMuralProps> = ({
                       src={cloudSrc}
                       alt=""
                       aria-hidden="true"
+                      loading="lazy"
+                      decoding="async"
                       draggable={false}
                       className="pointer-events-none absolute inset-0 w-full h-full object-fill drop-shadow-[0_14px_26px_rgba(90,159,212,0.24)]"
                     />

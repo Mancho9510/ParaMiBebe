@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
-import { isAdminAuthenticated, unauthorizedResponse } from '@/lib/auth';
+import {
+  forbiddenOriginResponse,
+  isAdminAuthenticated,
+  isSameOriginRequest,
+  unauthorizedResponse,
+} from '@/lib/auth';
 import { deleteGift, updateGift } from '@/lib/db';
 import { giftPatchSchema } from '@/lib/validators';
 
@@ -9,6 +14,9 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
     if (!(await isAdminAuthenticated())) {
       return unauthorizedResponse();
     }
@@ -23,10 +31,13 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return forbiddenOriginResponse();
+    }
     if (!(await isAdminAuthenticated())) {
       return unauthorizedResponse();
     }

@@ -86,6 +86,7 @@ export function createInitialSeedState(): DatabaseState {
       locationAddress: 'Te avisaremos por WhatsApp apenas definamos la fecha y el lugar',
       mapsUrl: '',
       nequiNumber: '3503443140',
+      nequiQrUrl: '',
       llaveBreB: '3503443140',
       whatsappContact: '573503443140',
       communalShortfallNote:
@@ -298,9 +299,52 @@ export function createInitialSeedState(): DatabaseState {
           'Sábanas de algodón hipoalergénico, saco swaddle y cobijita tejida en celeste pastel.',
         category: 'individual',
         targetAmount: 120000,
+        maxUnits: 1,
         imageUrl: '/illustrations/gift-crib.png',
         referenceUrl: 'https://www.amazon.com/s?k=HALO+100+Cotton+SleepSack+Swaddle+Newborn',
         sortOrder: 14,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111115',
+        title: 'Pañales Etapa RN / Etapa 1 (Pack)',
+        description:
+          'Pañales suaves e hipoalergénicos recién nacido o etapa 1 (se necesitan varios packs durante sus primeros meses).',
+        category: 'individual',
+        targetAmount: 75000,
+        maxUnits: 6,
+        imageUrl: '/illustrations/gift-nursery-kit.png',
+        referenceUrl: 'https://listado.mercadolibre.com.co/panales-huggies-natural-care-rn',
+        sortOrder: 15,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111116',
+        title: 'Pañitos Húmedos Piel Sensible (Pack Ahorro)',
+        description:
+          'Toallitas sin alcohol ni fragancia a base de agua pura para cuidar su piel delicada.',
+        category: 'individual',
+        targetAmount: 55000,
+        maxUnits: 5,
+        imageUrl: '/illustrations/deco-booties.png',
+        referenceUrl: 'https://listado.mercadolibre.com.co/panitos-humedos-waterwipes-o-huggies',
+        sortOrder: 16,
+        isActive: true,
+        createdAt: now,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111117',
+        title: 'Bolsas de Almacenamiento de Leche Materna',
+        description:
+          'Bolsitas pre-esterilizadas con doble cierre hermético libres de BPA para banco de leche.',
+        category: 'individual',
+        targetAmount: 65000,
+        maxUnits: 4,
+        imageUrl: '/illustrations/deco-pacifier.png',
+        referenceUrl: 'https://listado.mercadolibre.com.co/bolsas-almacenamiento-leche-materna-lansinoh',
+        sortOrder: 17,
         isActive: true,
         createdAt: now,
       },
@@ -379,6 +423,7 @@ function mapSettingsFromDb(row: Record<string, unknown>): EventSettings {
     locationAddress: String(row.location_address ?? ''),
     mapsUrl: String(row.maps_url ?? ''),
     nequiNumber: String(row.nequi_number ?? ''),
+    nequiQrUrl: row.nequi_qr_url ? String(row.nequi_qr_url) : '',
     llaveBreB: String(row.llave_bre_b ?? ''),
     whatsappContact: String(row.whatsapp_contact ?? ''),
     communalShortfallNote: String(row.communal_shortfall_note ?? ''),
@@ -404,6 +449,7 @@ function mapGiftFromDb(row: Record<string, unknown>): GiftRecord {
     description: String(row.description),
     category: row.category === 'individual' ? 'individual' : 'communal',
     targetAmount: Number(row.target_amount ?? 0),
+    maxUnits: Math.max(1, Number(row.max_units ?? 1)),
     imageUrl: String(row.image_url),
     referenceUrl: row.reference_url ? String(row.reference_url) : null,
     sortOrder: Number(row.sort_order ?? 0),
@@ -544,10 +590,13 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
           throw new ApiError('El tipo de regalo no coincide con el seleccionado.', 400);
         }
         if (input.giftMode === 'individual') {
-          const alreadyReserved = state.contributions.some((c) => c.giftId === targetGift!.id);
-          if (alreadyReserved) {
+          const maxUnits = Math.max(1, targetGift.maxUnits ?? 1);
+          const reservedCount = state.contributions.filter(
+            (c) => c.giftId === targetGift!.id,
+          ).length;
+          if (reservedCount >= maxUnits) {
             throw new ApiError(
-              'Este regalo ya acaba de ser elegido por otro invitado con mucho cariño. Por favor elige otro.',
+              'Este regalo ya completó todos sus cupos disponibles con mucho cariño. Por favor elige otro.',
               409,
             );
           }
@@ -658,6 +707,70 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   }
 
   const supabase = getSupabaseAdmin();
+  const rpcAllocationsPayload =
+    input.giftMode === 'communal' && input.selectedGiftId
+      ? [
+          { giftId: input.selectedGiftId, amount: input.contributionAmount },
+          ...(input.overflowAllocations ?? []),
+        ]
+      : [];
+
+  const { data: rpcData, error: rpcError } = await supabase.rpc(
+    'create_rsvp_with_allocations',
+    {
+      p_guest_name: input.guestName,
+      p_guest_phone: input.guestPhone,
+      p_attending: effectiveAttending,
+      p_adults_count: effectiveAdults,
+      p_children_count: effectiveChildren,
+      p_companions_notes: input.companionsNotes ?? null,
+      p_group_slug: input.groupSlug ?? null,
+      p_gift_mode: input.giftMode,
+      p_selected_gift_id: input.selectedGiftId ?? null,
+      p_custom_gift_note: buildCustomGiftNote(),
+      p_dedication_message: input.dedicationMessage ?? null,
+      p_show_dedication_publicly: Boolean(input.dedicationMessage?.trim()),
+      p_public_display_alias: input.publicDisplayAlias ?? null,
+      p_delivery_method: input.deliveryMethod ?? null,
+      p_allocations: rpcAllocationsPayload,
+    },
+  );
+
+  if (!rpcError && rpcData) {
+    const parsedRpc = rpcData as {
+      rsvpId: string;
+      giftTitle: string | null;
+      allocations?: CommunalAllocationResult[];
+    };
+    return {
+      rsvpId: String(parsedRpc.rsvpId),
+      giftTitle: parsedRpc.giftTitle ?? null,
+      allocations: parsedRpc.allocations ?? [],
+      overflowToEnvelope,
+    };
+  }
+
+  if (rpcError) {
+    const msg = rpcError.message || '';
+    const isMissingRpc =
+      rpcError.code === '42883' ||
+      rpcError.code === 'PGRST202' ||
+      msg.toLowerCase().includes('could not find the function');
+
+    if (!isMissingRpc) {
+      if (msg.startsWith('CONFLICT:')) {
+        throw new ApiError(msg.slice('CONFLICT:'.length).trim(), 409);
+      }
+      if (msg.startsWith('NOT_FOUND:')) {
+        throw new ApiError(msg.slice('NOT_FOUND:'.length).trim(), 404);
+      }
+      if (msg.startsWith('BAD_REQUEST:')) {
+        throw new ApiError(msg.slice('BAD_REQUEST:'.length).trim(), 400);
+      }
+      throw new Error(msg);
+    }
+  }
+
   let giftTitle: string | null = null;
   let targetGift: GiftRecord | null = null;
   const allocations: CommunalAllocationResult[] = [];
@@ -679,14 +792,15 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
     }
 
     if (input.giftMode === 'individual') {
+      const maxUnits = Math.max(1, targetGift.maxUnits ?? 1);
       const { count, error: countErr } = await supabase
         .from('gift_contributions')
         .select('id', { count: 'exact', head: true })
         .eq('gift_id', targetGift.id);
       if (countErr) throw new Error(countErr.message);
-      if ((count ?? 0) > 0) {
+      if ((count ?? 0) >= maxUnits) {
         throw new ApiError(
-          'Este regalo ya acaba de ser elegido por otro invitado con mucho cariño. Por favor elige otro.',
+          'Este regalo ya completó todos sus cupos disponibles con mucho cariño. Por favor elige otro.',
           409,
         );
       }
@@ -837,6 +951,7 @@ export async function createGift(input: GiftInput): Promise<GiftRecord> {
         description: input.description,
         category: input.category,
         targetAmount: input.targetAmount,
+        maxUnits: input.category === 'individual' ? Math.max(1, input.maxUnits ?? 1) : 1,
         imageUrl: input.imageUrl,
         referenceUrl: input.referenceUrl ?? null,
         sortOrder: input.sortOrder ?? state.gifts.length + 1,
@@ -850,18 +965,24 @@ export async function createGift(input: GiftInput): Promise<GiftRecord> {
   }
 
   const supabase = getSupabaseAdmin();
+  const effectiveMaxUnits =
+    input.category === 'individual' ? Math.max(1, input.maxUnits ?? 1) : 1;
+  const insertRow: Record<string, unknown> = {
+    title: input.title,
+    description: input.description,
+    category: input.category,
+    target_amount: input.targetAmount,
+    image_url: input.imageUrl,
+    reference_url: input.referenceUrl ?? null,
+    sort_order: input.sortOrder ?? 0,
+    is_active: input.isActive ?? true,
+  };
+  if (effectiveMaxUnits > 1) {
+    insertRow.max_units = effectiveMaxUnits;
+  }
   const { data, error } = await supabase
     .from('gifts')
-    .insert({
-      title: input.title,
-      description: input.description,
-      category: input.category,
-      target_amount: input.targetAmount,
-      image_url: input.imageUrl,
-      reference_url: input.referenceUrl ?? null,
-      sort_order: input.sortOrder ?? 0,
-      is_active: input.isActive ?? true,
-    })
+    .insert(insertRow)
     .select('*')
     .single();
   if (error) throw new Error(error.message);
@@ -881,6 +1002,10 @@ export async function updateGift(id: string, patch: GiftPatchInput): Promise<Gif
         description: patch.description ?? current.description,
         category: patch.category ?? current.category,
         targetAmount: patch.targetAmount ?? current.targetAmount,
+        maxUnits:
+          patch.maxUnits !== undefined
+            ? Math.max(1, patch.maxUnits)
+            : current.maxUnits ?? 1,
         imageUrl: patch.imageUrl ?? current.imageUrl,
         referenceUrl:
           patch.referenceUrl !== undefined ? patch.referenceUrl : current.referenceUrl,
@@ -899,6 +1024,7 @@ export async function updateGift(id: string, patch: GiftPatchInput): Promise<Gif
   if (patch.description !== undefined) dbPatch.description = patch.description;
   if (patch.category !== undefined) dbPatch.category = patch.category;
   if (patch.targetAmount !== undefined) dbPatch.target_amount = patch.targetAmount;
+  if (patch.maxUnits !== undefined) dbPatch.max_units = Math.max(1, patch.maxUnits);
   if (patch.imageUrl !== undefined) dbPatch.image_url = patch.imageUrl;
   if (patch.referenceUrl !== undefined) dbPatch.reference_url = patch.referenceUrl;
   if (patch.sortOrder !== undefined) dbPatch.sort_order = patch.sortOrder;
@@ -973,6 +1099,53 @@ export async function deleteContribution(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+export async function updateRsvpModeration(
+  id: string,
+  patch: { showDedicationPublicly?: boolean; dedicationMessage?: string | null },
+): Promise<PrivateRsvp> {
+  if (!isSupabaseConfigured()) {
+    return withLocalLock(async () => {
+      const state = await readLocalState();
+      const idx = state.rsvps.findIndex((r) => r.id === id);
+      if (idx === -1) throw new ApiError('Confirmación no encontrada.', 404);
+      const current = state.rsvps[idx];
+      const updated: PrivateRsvp = {
+        ...current,
+        showDedicationPublicly:
+          patch.showDedicationPublicly !== undefined
+            ? patch.showDedicationPublicly
+            : current.showDedicationPublicly,
+        dedicationMessage:
+          patch.dedicationMessage !== undefined
+            ? patch.dedicationMessage
+            : current.dedicationMessage,
+      };
+      state.rsvps[idx] = updated;
+      await writeLocalState(state);
+      return updated;
+    });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const dbPatch: Record<string, unknown> = {};
+  if (patch.showDedicationPublicly !== undefined) {
+    dbPatch.show_dedication_publicly = patch.showDedicationPublicly;
+  }
+  if (patch.dedicationMessage !== undefined) {
+    dbPatch.dedication_message = patch.dedicationMessage;
+  }
+
+  const { data, error } = await supabase
+    .from('rsvps')
+    .update(dbPatch)
+    .eq('id', id)
+    .select('*')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new ApiError('Confirmación no encontrada.', 404);
+  return mapRsvpFromDb(data);
+}
+
 export async function deleteRsvp(id: string): Promise<void> {
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
@@ -1013,6 +1186,7 @@ export async function updateEventSettings(patch: SettingsPatchInput): Promise<Ev
   if (patch.locationAddress !== undefined) dbPatch.location_address = patch.locationAddress;
   if (patch.mapsUrl !== undefined) dbPatch.maps_url = patch.mapsUrl;
   if (patch.nequiNumber !== undefined) dbPatch.nequi_number = patch.nequiNumber;
+  if (patch.nequiQrUrl !== undefined) dbPatch.nequi_qr_url = patch.nequiQrUrl;
   if (patch.llaveBreB !== undefined) dbPatch.llave_bre_b = patch.llaveBreB;
   if (patch.whatsappContact !== undefined) dbPatch.whatsapp_contact = patch.whatsappContact;
   if (patch.communalShortfallNote !== undefined) {

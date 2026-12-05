@@ -73,6 +73,8 @@ export const rsvpSubmissionSchema = z
       .optional()
       .nullable()
       .transform((v) => (v ? cleanText(v) : null)),
+    website: z.string().max(200).optional().default(''),
+    idempotencyKey: z.string().trim().max(80).optional().nullable(),
   })
   .superRefine((data, ctx) => {
     if (data.attending && !data.alreadyRegisteredByFamily && data.adultsCount < 1) {
@@ -141,6 +143,7 @@ export const giftInputSchema = z.object({
   description: z.string().transform(cleanText).refine((v) => v.length >= 4 && v.length <= 400),
   category: z.enum(['communal', 'individual']),
   targetAmount: z.number().int().min(0).max(100000000),
+  maxUnits: z.number().int().min(1).max(50).optional().default(1),
   imageUrl: z
     .string()
     .trim()
@@ -180,6 +183,15 @@ export const settingsPatchSchema = z.object({
     })
     .optional(),
   nequiNumber: z.string().transform(normalizePhone).refine((v) => /^\d{7,15}$/.test(v)).optional(),
+  nequiQrUrl: z
+    .string()
+    .max(500)
+    .trim()
+    .refine(
+      (v) => v === '' || v.startsWith('/illustrations/') || /^https?:\/\//i.test(v),
+      { message: 'La imagen del QR debe iniciar con https:// o /illustrations/.' },
+    )
+    .optional(),
   llaveBreB: z.string().max(60).transform(cleanText).optional(),
   whatsappContact: z.string().transform(normalizePhone).refine((v) => /^\d{7,15}$/.test(v)).optional(),
   communalShortfallNote: z.string().max(300).transform(cleanText).optional(),

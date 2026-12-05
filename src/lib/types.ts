@@ -18,6 +18,7 @@ export interface EventSettings {
   locationAddress: string;
   mapsUrl: string;
   nequiNumber: string;
+  nequiQrUrl?: string;
   llaveBreB: string;
   whatsappContact: string;
   communalShortfallNote: string;
@@ -41,6 +42,7 @@ export interface GiftRecord {
   description: string;
   category: GiftCategory;
   targetAmount: number;
+  maxUnits?: number;
   imageUrl: string;
   referenceUrl: string | null;
   sortOrder: number;
@@ -111,6 +113,7 @@ export interface PublicEventSettings {
   locationAddress: string;
   mapsUrl: string;
   nequiNumber: string;
+  nequiQrUrl?: string;
   llaveBreB: string;
   whatsappContact: string;
   communalShortfallNote: string;
@@ -150,6 +153,9 @@ export interface PublicGift {
   contributorsCount: number;
   hasContributors: boolean;
   isReserved: boolean;
+  maxUnits: number;
+  reservedUnits: number;
+  remainingUnits: number;
 }
 
 export interface PublicWish {

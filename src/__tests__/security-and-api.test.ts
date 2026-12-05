@@ -6,11 +6,23 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   createSessionToken,
   getAdminPasswordConfig,
+  isProductionAuthMisconfigured,
+  isSameOriginRequest,
   verifyAdminPassword,
   verifySessionToken,
 } from '@/lib/auth';
-import { createGroup, createRsvpWithGift, getBootstrapData } from '@/lib/db';
+import {
+  createGroup,
+  createRsvpWithGift,
+  getAdminDashboard,
+  getBootstrapData,
+  updateRsvpModeration,
+} from '@/lib/db';
 import { groupInputSchema, rsvpSubmissionSchema } from '@/lib/validators';
+import { getGiftSuggestions } from '@/lib/gift-recommendations';
+import robots from '@/app/robots';
+import manifest from '@/app/manifest';
+import { GET as healthGet } from '@/app/api/health/route';
 import { GET as bootstrapGet } from '@/app/api/public/bootstrap/route';
 import { POST as rsvpPost } from '@/app/api/public/rsvp/route';
 import { GET as ogInvitacionGet } from '@/app/api/og/invitacion/route';
@@ -372,7 +384,7 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
       const generalBuffer = Buffer.from(await generalRes.arrayBuffer());
       expect(generalBuffer.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
       expect(generalBuffer.byteLength).toBeGreaterThan(10_000);
-      expect(generalBuffer.byteLength).toBeLessThan(1_500_000);
+      expect(generalBuffer.byteLength).toBeLessThan(500_000);
 
       const groupRes = await ogInvitacionGet(
         new NextRequest('http://localhost:3000/api/og/invitacion?grupo=familia-reyes'),
@@ -382,7 +394,7 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
       const groupBuffer = Buffer.from(await groupRes.arrayBuffer());
       expect(groupBuffer.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
       expect(groupBuffer.byteLength).toBeGreaterThan(10_000);
-      expect(groupBuffer.byteLength).toBeLessThan(1_500_000);
+      expect(groupBuffer.byteLength).toBeLessThan(500_000);
     },
     25_000,
   );
@@ -405,5 +417,237 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
     expect(publicExperienceSource).not.toContain('allowPdfDownload');
     expect(publicExperienceSource).not.toContain('downloadCloudMuralPdf');
     expect(adminDashboardSource).toContain('allowPdfDownload={true}');
+  });
+
+  it('bloquea indexación de buscadores en robots.ts preservando vistas previas de WhatsApp/redes', () => {
+    const rulesConfig = robots();
+    const rules = Array.isArray(rulesConfig.rules) ? rulesConfig.rules : [rulesConfig.rules];
+    const wildcardRule = rules.find((r) => r.userAgent === '*');
+    const previewRule = rules.find(
+      (r) => Array.isArray(r.userAgent) && r.userAgent.includes('WhatsApp'),
+    );
+
+    expect(wildcardRule?.disallow).toEqual(['/']);
+    expect(previewRule?.allow).toEqual(expect.arrayContaining(['/', '/invitacion/', '/api/og/']));
+    expect(previewRule?.disallow).toEqual(expect.arrayContaining(['/admin', '/api/admin/']));
+  });
+
+  it('falla cerrado en producción sin credenciales configuradas y rechaza Origin externo anti-CSRF', () => {
+    const prevPassword = process.env.ADMIN_PASSWORD;
+    const prevSecret = process.env.SESSION_SECRET;
+    try {
+      delete process.env.ADMIN_PASSWORD;
+      delete process.env.SESSION_SECRET;
+
+      expect(isProductionAuthMisconfigured(true)).toBe(true);
+      expect(verifyAdminPassword('gabriel2026', true)).toBe(false);
+      expect(verifySessionToken('1700000000.abc.def', 1_700_000_000, true)).toBe(false);
+
+      const sameOriginReq = new NextRequest('http://localhost:3000/api/admin/login', {
+        method: 'POST',
+        headers: {
+          host: 'gabriel.example.com',
+          origin: 'https://gabriel.example.com',
+        },
+      });
+      expect(isSameOriginRequest(sameOriginReq)).toBe(true);
+
+      const crossOriginReq = new NextRequest('http://localhost:3000/api/admin/login', {
+        method: 'POST',
+        headers: {
+          host: 'gabriel.example.com',
+          origin: 'https://evil.example',
+        },
+      });
+      expect(isSameOriginRequest(crossOriginReq)).toBe(false);
+    } finally {
+      if (prevPassword !== undefined) process.env.ADMIN_PASSWORD = prevPassword;
+      if (prevSecret !== undefined) process.env.SESSION_SECRET = prevSecret;
+    }
+  });
+
+  it('ignora envíos de bots vía honeypot y permite ocultar/mostrar mensajes sin borrar el RSVP', async () => {
+    const spamRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.9.1' },
+        body: JSON.stringify({
+          guestName: 'Bot Malicioso',
+          guestPhone: '3009999999',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          giftMode: 'none',
+          dedicationMessage: 'Spam link',
+          website: 'https://spam.bot',
+        }),
+      }),
+    );
+    expect(spamRes.status).toBe(201);
+    const spamJson = (await spamRes.json()) as { rsvpId: string };
+    expect(spamJson.rsvpId).toBe('ignored');
+
+    let dashboard = await getAdminDashboard();
+    expect(dashboard.rsvps.some((r) => r.guestName === 'Bot Malicioso')).toBe(false);
+
+    // Confirmación legítima con mensaje visible
+    const validRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.9.2' },
+        body: JSON.stringify({
+          guestName: 'Tía Marta',
+          guestPhone: '3008887766',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          giftMode: 'none',
+          dedicationMessage: 'Mi teléfono es 3008887766, un abrazo',
+        }),
+      }),
+    );
+    expect(validRes.status).toBe(201);
+    const validJson = (await validRes.json()) as { rsvpId: string };
+
+    let bootstrap = await getBootstrapData();
+    expect(bootstrap.wishes.some((w) => w.id === validJson.rsvpId)).toBe(true);
+
+    // Ocultar del mural sin borrar el RSVP
+    await updateRsvpModeration(validJson.rsvpId, { showDedicationPublicly: false });
+
+    bootstrap = await getBootstrapData();
+    expect(bootstrap.wishes.some((w) => w.id === validJson.rsvpId)).toBe(false);
+    expect(bootstrap.stats.confirmedFamiliesCount).toBe(1);
+
+    dashboard = await getAdminDashboard();
+    const stored = dashboard.rsvps.find((r) => r.id === validJson.rsvpId);
+    expect(stored?.attending).toBe(true);
+    expect(stored?.adultsCount).toBe(2);
+    expect(stored?.showDedicationPublicly).toBe(false);
+  });
+
+  it('evita envíos duplicados mediante idempotencyKey y valida health, manifest y RPC atómica', async () => {
+    const idempotencyKey = 'idem-test-key-001';
+    const individualGiftId = '11111111-1111-4111-8111-111111111111';
+
+    const payloadBody = JSON.stringify({
+      guestName: 'Andrés Felipe',
+      guestPhone: '3124567890',
+      attending: true,
+      adultsCount: 1,
+      childrenCount: 0,
+      giftMode: 'individual',
+      selectedGiftId: individualGiftId,
+      idempotencyKey,
+    });
+
+    const firstRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.10.1' },
+        body: payloadBody,
+      }),
+    );
+    expect(firstRes.status).toBe(201);
+    const firstJson = (await firstRes.json()) as { rsvpId: string };
+
+    // Segundo intento con el mismo idempotencyKey retorna 200 con el mismo rsvpId sin duplicar
+    const secondRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.10.1' },
+        body: payloadBody,
+      }),
+    );
+    expect(secondRes.status).toBe(200);
+    const secondJson = (await secondRes.json()) as { rsvpId: string };
+    expect(secondJson.rsvpId).toBe(firstJson.rsvpId);
+
+    const dashboard = await getAdminDashboard();
+    expect(dashboard.rsvps.filter((r) => r.guestName === 'Andrés Felipe')).toHaveLength(1);
+    expect(dashboard.contributions.filter((c) => c.giftId === individualGiftId)).toHaveLength(1);
+
+    const healthRes = await healthGet();
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as { ok: boolean };
+    expect(healthJson.ok).toBe(true);
+
+    const pwaManifest = manifest();
+    expect(pwaManifest.short_name).toBe('Gabriel Eduardo');
+    expect(pwaManifest.icons?.some((i) => i.src === '/icon.png')).toBe(true);
+
+    const rpcSql = await fs.readFile(
+      path.resolve(process.cwd(), 'supabase/migrations/003_atomic_rsvp_rpc.sql'),
+      'utf8',
+    );
+    const lowerSql = rpcSql.toLowerCase();
+    expect(lowerSql).toContain('for update');
+    expect(lowerSql).toContain('from public, anon, authenticated');
+    expect(lowerSql).toContain('to service_role');
+  });
+
+  it('soporta cupos múltiples en consumibles, enlaces locales MercadoLibre CO y migración 004', async () => {
+    const milkBagsId = '11111111-1111-4111-8111-111111111117'; // maxUnits: 4
+
+    for (let i = 1; i <= 4; i += 1) {
+      const res = await rsvpPost(
+        new NextRequest('http://localhost:3000/api/public/rsvp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-forwarded-for': `10.0.11.${i}`,
+          },
+          body: JSON.stringify({
+            guestName: `Invitado ${i}`,
+            guestPhone: `315000000${i}`,
+            attending: true,
+            adultsCount: 1,
+            childrenCount: 0,
+            giftMode: 'individual',
+            selectedGiftId: milkBagsId,
+          }),
+        }),
+      );
+      expect(res.status).toBe(201);
+    }
+
+    const midBootstrap = await getBootstrapData();
+    const bagsGift = midBootstrap.gifts.find((g) => g.id === milkBagsId)!;
+    expect(bagsGift.maxUnits).toBe(4);
+    expect(bagsGift.reservedUnits).toBe(4);
+    expect(bagsGift.remainingUnits).toBe(0);
+    expect(bagsGift.isReserved).toBe(true);
+
+    // El 5.º intento debe rechazarse con 409 Conflict
+    const fifthRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.11.5' },
+        body: JSON.stringify({
+          guestName: 'Invitado 5',
+          guestPhone: '3150000005',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          giftMode: 'individual',
+          selectedGiftId: milkBagsId,
+        }),
+      }),
+    );
+    expect(fifthRes.status).toBe(409);
+
+    // Enlaces curados incluyen Amazon y MercadoLibre CO
+    const pumpSuggestions = getGiftSuggestions('11111111-1111-4111-8111-111111111107', null);
+    expect(pumpSuggestions.some((s) => s.store === 'Amazon')).toBe(true);
+    expect(pumpSuggestions.some((s) => s.store === 'MercadoLibre CO')).toBe(true);
+
+    const mig004 = await fs.readFile(
+      path.resolve(process.cwd(), 'supabase/migrations/004_gift_units_and_qr.sql'),
+      'utf8',
+    );
+    const lowerMig = mig004.toLowerCase();
+    expect(lowerMig).toContain('max_units');
+    expect(lowerMig).toContain('nequi_qr_url');
+    expect(lowerMig).toContain('to service_role');
   });
 });

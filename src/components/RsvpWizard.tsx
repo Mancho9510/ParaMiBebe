@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Baby,
@@ -23,11 +24,17 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import {
+  findClientNameOverlaps,
+  namesLikelyMatch,
+  normalizePersonName,
+} from '@/lib/family-dedup';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
 import { getGiftSuggestions } from '@/lib/gift-recommendations';
 import type {
   CommunalAllocationResult,
   DeliveryMethod,
+  FamilyConflictCode,
   GiftMode,
   PublicBootstrapPayload,
 } from '@/lib/types';
@@ -73,6 +80,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   const [guestPhone, setGuestPhone] = useState('');
   const [attending, setAttending] = useState(true);
   const [alreadyRegisteredByFamily, setAlreadyRegisteredByFamily] = useState(false);
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [confirmDistinctGuests, setConfirmDistinctGuests] = useState(false);
   const [adultsCount, setAdultsCount] = useState(1);
   const [childrenCount, setChildrenCount] = useState(0);
   const [companionNames, setCompanionNames] = useState<string[]>([]);
@@ -107,6 +116,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         guestPhone?: string;
         attending?: boolean;
         alreadyRegisteredByFamily?: boolean;
+        selectedMemberIds?: string[];
+        confirmDistinctGuests?: boolean;
         adultsCount?: number;
         childrenCount?: number;
         companionNames?: string[];
@@ -139,6 +150,12 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       if (typeof saved.alreadyRegisteredByFamily === 'boolean') {
         setAlreadyRegisteredByFamily(saved.alreadyRegisteredByFamily);
       }
+      if (Array.isArray(saved.selectedMemberIds)) {
+        setSelectedMemberIds(saved.selectedMemberIds);
+      }
+      if (typeof saved.confirmDistinctGuests === 'boolean') {
+        setConfirmDistinctGuests(saved.confirmDistinctGuests);
+      }
       if (typeof saved.adultsCount === 'number') setAdultsCount(saved.adultsCount);
       if (typeof saved.childrenCount === 'number') setChildrenCount(saved.childrenCount);
       if (Array.isArray(saved.companionNames)) setCompanionNames(saved.companionNames);
@@ -166,6 +183,12 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   }, [draftStorageKey]);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [groupConflict, setGroupConflict] = useState<{
+    code: FamilyConflictCode;
+    message: string;
+    matchedNames?: string[];
+    matchedByFirstName?: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState<{
     giftTitle: string | null;
@@ -189,6 +212,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         guestPhone,
         attending,
         alreadyRegisteredByFamily,
+        selectedMemberIds,
+        confirmDistinctGuests,
         adultsCount,
         childrenCount,
         companionNames,
@@ -214,6 +239,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     guestPhone,
     attending,
     alreadyRegisteredByFamily,
+    selectedMemberIds,
+    confirmDistinctGuests,
     adultsCount,
     childrenCount,
     companionNames,
@@ -239,6 +266,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     setGuestPhone('');
     setAttending(true);
     setAlreadyRegisteredByFamily(false);
+    setSelectedMemberIds([]);
+    setConfirmDistinctGuests(false);
     setAdultsCount(1);
     setChildrenCount(0);
     setCompanionNames([]);
@@ -251,6 +280,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     setDedicationMessage('');
     setPublicDisplayAlias('');
     setErrorMsg(null);
+    setGroupConflict(null);
     setDraftRestored(false);
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       setIdempotencyKey(crypto.randomUUID());
@@ -348,9 +378,97 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     }
   }, [otherAvailableCommunalGifts, overflowTarget]);
 
-  // Sincronizar tamaño del arreglo de nombres de acompañantes con adultos + niños - 1
+  const hasNominalMembers = Boolean(group && group.members.length > 0);
+  const isGroupFull = Boolean(
+    group &&
+      (group.remainingSeats <= 0 ||
+        (group.members.length > 0 &&
+          group.members.every((m) => Boolean(m.confirmedByFirstName)))),
+  );
+
+  const selectedMembersList = useMemo(() => {
+    if (!group || group.members.length === 0) return [];
+    const idSet = new Set(selectedMemberIds);
+    return group.members.filter((m) => idSet.has(m.id) && !m.confirmedByFirstName);
+  }, [group, selectedMemberIds]);
+
+  const nameOverlaps = useMemo(() => {
+    if (!group || group.members.length > 0) {
+      return { matchedSelf: null, matchedCompanions: [] };
+    }
+    return findClientNameOverlaps(guestName, companionNames, group.confirmedEntries);
+  }, [group, guestName, companionNames]);
+
+  const hasNameOverlap = Boolean(
+    attending &&
+      !alreadyRegisteredByFamily &&
+      group &&
+      !hasNominalMembers &&
+      (nameOverlaps.matchedSelf || nameOverlaps.matchedCompanions.length > 0),
+  );
+
+  // Capa A: si el grupo ya completó todos sus cupos, preseleccionar "Ya me anotó un familiar"
+  useEffect(() => {
+    if (isGroupFull && attending) {
+      setAlreadyRegisteredByFamily(true);
+      setSelectedMemberIds([]);
+    }
+  }, [isGroupFull, attending]);
+
+  // Capa A: en modo numérico, mantener adultos + niños dentro de los cupos restantes
+  useEffect(() => {
+    if (
+      !group ||
+      hasNominalMembers ||
+      !attending ||
+      alreadyRegisteredByFamily ||
+      group.remainingSeats <= 0
+    ) {
+      return;
+    }
+    const maxSeats = group.remainingSeats;
+    if (adultsCount + childrenCount > maxSeats) {
+      const nextChildren = Math.min(childrenCount, Math.max(0, maxSeats - 1));
+      const nextAdults = Math.max(1, Math.min(adultsCount, maxSeats - nextChildren));
+      if (nextChildren !== childrenCount) setChildrenCount(nextChildren);
+      if (nextAdults !== adultsCount) setAdultsCount(nextAdults);
+    }
+  }, [
+    group,
+    hasNominalMembers,
+    attending,
+    alreadyRegisteredByFamily,
+    adultsCount,
+    childrenCount,
+  ]);
+
+  // Capa C: limpiar miembros que otro familiar ya haya confirmado y sincronizar contadores
+  useEffect(() => {
+    if (!group || !hasNominalMembers || !attending || alreadyRegisteredByFamily) {
+      return;
+    }
+    const validIds = selectedMembersList.map((m) => m.id);
+    if (validIds.length !== selectedMemberIds.length) {
+      setSelectedMemberIds(validIds);
+    }
+    const nextAdults = selectedMembersList.filter((m) => m.role === 'adult').length;
+    const nextChildren = selectedMembersList.filter((m) => m.role === 'child').length;
+    if (nextAdults !== adultsCount) setAdultsCount(nextAdults);
+    if (nextChildren !== childrenCount) setChildrenCount(nextChildren);
+  }, [
+    group,
+    hasNominalMembers,
+    attending,
+    alreadyRegisteredByFamily,
+    selectedMembersList,
+    selectedMemberIds.length,
+    adultsCount,
+    childrenCount,
+  ]);
+
+  // Sincronizar tamaño del arreglo de nombres de acompañantes con adultos + niños - 1 (solo modo numérico)
   const companionsNeeded =
-    attending && !alreadyRegisteredByFamily
+    attending && !alreadyRegisteredByFamily && !hasNominalMembers
       ? Math.max(0, adultsCount + childrenCount - 1)
       : 0;
 
@@ -368,12 +486,30 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     if (alreadyRegisteredByFamily) {
       return 'Cupo ya contado por un familiar del grupo';
     }
+    if (hasNominalMembers && attending) {
+      const normalizedSelf = normalizePersonName(guestName);
+      const selectedCompanions = selectedMembersList
+        .filter((m) => normalizePersonName(m.name) !== normalizedSelf)
+        .map((m) => m.name);
+      const extra = extraCompanionsNote.trim();
+      const parts = [...selectedCompanions];
+      if (extra) parts.push(extra);
+      return parts.join(', ');
+    }
     const named = companionNames.map((n) => n.trim()).filter(Boolean);
     const extra = extraCompanionsNote.trim();
     const parts = [...named];
     if (extra) parts.push(extra);
     return parts.join(', ');
-  }, [alreadyRegisteredByFamily, companionNames, extraCompanionsNote]);
+  }, [
+    alreadyRegisteredByFamily,
+    hasNominalMembers,
+    attending,
+    guestName,
+    selectedMembersList,
+    companionNames,
+    extraCompanionsNote,
+  ]);
 
   // Cálculo de distribución del aporte comunitario y cualquier sobrante
   const communalDistribution = useMemo(() => {
@@ -439,13 +575,25 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         return 'Escribe un número de WhatsApp o teléfono válido (ej: 3001234567).';
       }
     }
-    if (
-      targetStep === 2 &&
-      attending &&
-      !alreadyRegisteredByFamily &&
-      adultsCount < 1
-    ) {
-      return 'Indica al menos 1 adulto si asistirás al baby shower.';
+    if (targetStep === 2 && attending && !alreadyRegisteredByFamily) {
+      if (isGroupFull) {
+        return 'Los cupos de este grupo ya están completos. Elige "Ya me anotó un familiar" o "No podré asistir".';
+      }
+      if (hasNominalMembers) {
+        if (selectedMembersList.length === 0) {
+          return 'Marca al menos un integrante pendiente de tu familia o elige "Ya me anotó un familiar".';
+        }
+      } else {
+        if (adultsCount < 1) {
+          return 'Indica al menos 1 adulto si asistirás al baby shower.';
+        }
+        if (group && adultsCount + childrenCount > group.remainingSeats) {
+          return `Solo quedan ${group.remainingSeats} cupo(s) disponible(s) para ${group.groupName}.`;
+        }
+        if (hasNameOverlap && !confirmDistinctGuests) {
+          return 'Vemos nombres que ya fueron anotados en tu grupo. Elige "Ya me anotó un familiar" o confirma que son personas distintas.';
+        }
+      }
     }
     if (targetStep === 3) {
       if ((giftMode === 'communal' || giftMode === 'individual') && !selectedGiftId) {
@@ -481,7 +629,22 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       setErrorMsg(err);
       return;
     }
+    if (
+      step === 1 &&
+      hasNominalMembers &&
+      !isGroupFull &&
+      selectedMemberIds.length === 0 &&
+      group
+    ) {
+      const selfMatch = group.members.find(
+        (m) => !m.confirmedByFirstName && namesLikelyMatch(guestName, m.name),
+      );
+      if (selfMatch) {
+        setSelectedMemberIds([selfMatch.id]);
+      }
+    }
     setErrorMsg(null);
+    setGroupConflict(null);
     goToStepWithClouds(Math.min(4, step + 1));
   };
 
@@ -526,6 +689,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               : 0,
           companionsNotes: compiledCompanionsNotes || null,
           groupSlug: group?.slug || null,
+          selectedMemberIds:
+            hasNominalMembers && attending && !alreadyRegisteredByFamily
+              ? selectedMembersList.map((m) => m.id)
+              : [],
+          confirmDistinctGuests,
           giftMode,
           selectedGiftId:
             giftMode === 'communal' || giftMode === 'individual'
@@ -559,6 +727,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
       const data = (await response.json()) as {
         error?: string;
+        code?: FamilyConflictCode;
+        details?: {
+          matchedNames?: string[];
+          matchedByFirstName?: string;
+        };
         giftTitle?: string | null;
         allocations?: CommunalAllocationResult[];
         overflowToEnvelope?: number;
@@ -567,11 +740,31 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       if (!response.ok) {
         if (response.status === 409) {
           await onRefreshData();
-          setSelectedGiftId(null);
-          setStep(3);
           if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
             setIdempotencyKey(crypto.randomUUID());
           }
+          const familyCodes: FamilyConflictCode[] = [
+            'GROUP_FULL',
+            'GROUP_SEATS_EXCEEDED',
+            'MEMBERS_ALREADY_CONFIRMED',
+            'DUPLICATE_PHONE',
+            'NAME_OVERLAP',
+          ];
+          if (data.code && familyCodes.includes(data.code)) {
+            setGroupConflict({
+              code: data.code,
+              message:
+                data.error ||
+                'Hubo un cruce con otro registro reciente de tu familia.',
+              matchedNames: data.details?.matchedNames,
+              matchedByFirstName: data.details?.matchedByFirstName,
+            });
+            setErrorMsg(null);
+            setSubmitting(false);
+            return;
+          }
+          setSelectedGiftId(null);
+          setStep(3);
         }
         setErrorMsg(
           data.error || 'No pudimos guardar tu confirmación. Intenta de nuevo.',
@@ -638,6 +831,40 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           </span>
         </div>
 
+        {hasNominalMembers && group.members.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold text-[#3d7fb4]">
+              Integrantes de la invitación ({group.members.filter((m) => Boolean(m.confirmedByFirstName)).length}/{group.members.length} confirmados):
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {group.members.map((member) => {
+                const confirmedBy = member.confirmedByFirstName;
+                return (
+                  <span
+                    key={member.id}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      confirmedBy
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-white text-[#4e677d] border-sky-200'
+                    }`}
+                  >
+                    {confirmedBy ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#5e9e88]" />
+                        <span>
+                          {member.name} (por {confirmedBy})
+                        </span>
+                      </>
+                    ) : (
+                      <span>○ {member.name}</span>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {group.confirmedEntries.length > 0 ? (
           <div className="space-y-1.5">
             <p className="text-xs font-bold text-[#3d7fb4]">
@@ -654,7 +881,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     <span>
                       <strong>{entry.primaryFirstName}</strong> indicó que no podrá asistir
                     </span>
-                  ) : entry.seatsCount === 0 ? (
+                  ) : entry.alreadyRegisteredByFamily || entry.seatsCount === 0 ? (
                     <span>
                       <strong>{entry.primaryFirstName}</strong> confirmó aparte (cupo ya contado por familiar)
                     </span>
@@ -676,8 +903,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               ))}
             </ul>
             <p className="text-[11px] text-[#4e677d] leading-snug pt-0.5">
-              ¿Ya apareces en la lista? Igual puedes llenar tus datos: en el paso 2 elige{' '}
-              <strong>&ldquo;Ya me anotó un familiar&rdquo;</strong> para dejar tu mensaje en las nubes o tu regalo sin duplicar tu cupo.
+              {isGroupFull
+                ? 'Todos los cupos de este grupo ya están cubiertos. Puedes continuar con "Ya me anotó un familiar" para dejar tu mensaje en las nubes o tu regalo sin duplicar personas.'
+                : '¿Ya apareces en la lista? Igual puedes llenar tus datos: en el paso 2 elige "Ya me anotó un familiar" para dejar tu mensaje en las nubes o tu regalo sin duplicar tu cupo.'}
             </p>
           </div>
         ) : (
@@ -685,6 +913,69 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             Tienen <strong>{group.reservedSeats} cupos sugeridos</strong>. Si anotas a varios familiares aquí, los demás verán sus nombres al abrir este mismo enlace.
           </p>
         )}
+      </div>
+    );
+  };
+
+  const renderNameOverlapAlert = (mode: 'step1' | 'step2') => {
+    if (!group || hasNominalMembers || !attending || alreadyRegisteredByFamily) return null;
+    const matches: string[] = [];
+    if (nameOverlaps.matchedSelf) {
+      matches.push(
+        `${guestName.trim()} (ya aparece en el registro de ${nameOverlaps.matchedSelf.entryFirstName})`,
+      );
+    }
+    if (mode === 'step2') {
+      for (const comp of nameOverlaps.matchedCompanions) {
+        matches.push(
+          `${comp.name} (ya aparece en el registro de ${comp.entryFirstName})`,
+        );
+      }
+    }
+    if (matches.length === 0) return null;
+
+    return (
+      <div className="p-4 rounded-2xl bg-amber-50/95 border border-amber-300 space-y-3 text-left">
+        <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-950">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold">¡Posible cruce detectado en tu familia!</p>
+            <p className="text-xs text-amber-900">
+              Ya vemos anotado a: <strong>{matches.join(' · ')}</strong>. ¿Ya estás incluido/a en esos cupos?
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setAttending(true);
+              setAlreadyRegisteredByFamily(true);
+              setConfirmDistinctGuests(false);
+              setErrorMsg(null);
+            }}
+            className="btn-cloud-secondary !min-h-[40px] text-xs !px-3.5 bg-white border-emerald-300 text-emerald-800"
+          >
+            <UserCheck className="w-3.5 h-3.5 text-[#5e9e88]" />
+            <span>Sí, ya estoy incluido/a (0 cupos extra)</span>
+          </button>
+
+          {mode === 'step2' && (
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/80 border border-amber-200 text-xs font-semibold text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmDistinctGuests}
+                onChange={(e) => {
+                  setConfirmDistinctGuests(e.target.checked);
+                  if (e.target.checked) setErrorMsg(null);
+                }}
+                className="w-4 h-4 accent-[#5a9fd4]"
+              />
+              <span>Confirmo que son personas distintas</span>
+            </label>
+          )}
+        </div>
       </div>
     );
   };
@@ -1035,12 +1326,17 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   type="text"
                   required
                   value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
+                  onChange={(e) => {
+                    setGuestName(e.target.value);
+                    setConfirmDistinctGuests(false);
+                  }}
                   placeholder="Ej: Laura Camila Benítez"
                   className="cloud-input cloud-input-toy"
                 />
               </div>
             </div>
+
+            {renderNameOverlapAlert('step1')}
 
             <div>
               <label
@@ -1097,22 +1393,29 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             >
               <button
                 type="button"
+                disabled={isGroupFull}
                 onClick={() => {
+                  if (isGroupFull) return;
                   setAttending(true);
                   setAlreadyRegisteredByFamily(false);
+                  setErrorMsg(null);
                 }}
-                className={`min-h-[68px] p-4 rounded-2xl border text-left transition-all cursor-pointer active:scale-[0.98] ${
-                  attending && !alreadyRegisteredByFamily
-                    ? 'bg-sky-50 border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25'
-                    : 'bg-white border-sky-100 hover:border-sky-300'
+                className={`min-h-[68px] p-4 rounded-2xl border text-left transition-all ${
+                  isGroupFull
+                    ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
+                    : attending && !alreadyRegisteredByFamily
+                      ? 'bg-sky-50 border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25 cursor-pointer active:scale-[0.98]'
+                      : 'bg-white border-sky-100 hover:border-sky-300 cursor-pointer active:scale-[0.98]'
                 }`}
               >
                 <p className="text-base font-bold text-[#23394d] flex items-center gap-2">
                   <ToyRattleIcon className="w-5 h-5 shrink-0" />
-                  <span>¡Sí, allí estaremos!</span>
+                  <span>{isGroupFull ? 'Cupos completos' : '¡Sí, allí estaremos!'}</span>
                 </p>
                 <p className="text-xs text-[#4e677d] mt-1">
-                  Anotar mi asistencia (y la de mis acompañantes si aplica).
+                  {isGroupFull
+                    ? `Los ${group?.reservedSeats ?? 0} cupos de tu grupo ya fueron anotados.`
+                    : 'Anotar mi asistencia (y la de mis acompañantes si aplica).'}
                 </p>
               </button>
 
@@ -1122,6 +1425,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   onClick={() => {
                     setAttending(true);
                     setAlreadyRegisteredByFamily(true);
+                    setErrorMsg(null);
                   }}
                   className={`min-h-[68px] p-4 rounded-2xl border text-left transition-all cursor-pointer active:scale-[0.98] ${
                     alreadyRegisteredByFamily
@@ -1144,6 +1448,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 onClick={() => {
                   setAttending(false);
                   setAlreadyRegisteredByFamily(false);
+                  setErrorMsg(null);
                 }}
                 className={`min-h-[68px] p-4 rounded-2xl border text-left transition-all cursor-pointer active:scale-[0.98] ${
                   !attending
@@ -1161,7 +1466,98 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               </button>
             </div>
 
-            {attending && !alreadyRegisteredByFamily && (
+            {attending && !alreadyRegisteredByFamily && hasNominalMembers && group && (
+              <div className="space-y-4 pt-2">
+                <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 space-y-3">
+                  <div>
+                    <p className="text-sm font-bold text-[#23394d]">
+                      Marca quiénes asisten de {group.groupName}
+                    </p>
+                    <p className="text-xs text-[#4e677d]">
+                      Quienes ya confirmó otro familiar aparecen bloqueados para evitar registros duplicados.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {group.members.map((member) => {
+                      const confirmedBy = member.confirmedByFirstName;
+                      const isChecked = Boolean(confirmedBy) || selectedMemberIds.includes(member.id);
+                      return (
+                        <button
+                          key={member.id}
+                          type="button"
+                          disabled={Boolean(confirmedBy)}
+                          onClick={() => {
+                            if (confirmedBy) return;
+                            setSelectedMemberIds((prev) =>
+                              prev.includes(member.id)
+                                ? prev.filter((id) => id !== member.id)
+                                : [...prev, member.id],
+                            );
+                            setErrorMsg(null);
+                          }}
+                          className={`min-h-[54px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2 transition-all ${
+                            confirmedBy
+                              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900 opacity-85 cursor-not-allowed'
+                              : isChecked
+                                ? 'bg-white border-[#5a9fd4] ring-2 ring-[#5a9fd4]/20 text-[#23394d] cursor-pointer active:scale-[0.98]'
+                                : 'bg-white/85 border-sky-100 hover:border-sky-300 text-[#23394d] cursor-pointer active:scale-[0.98]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 ${
+                                confirmedBy
+                                  ? 'bg-[#5e9e88] border-[#5e9e88] text-white'
+                                  : isChecked
+                                    ? 'bg-[#5a9fd4] border-[#5a9fd4] text-white'
+                                    : 'bg-white border-sky-300'
+                              }`}
+                            >
+                              {isChecked && <Check className="w-3.5 h-3.5" />}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold truncate">{member.name}</p>
+                              <p className="text-[11px] text-[#4e677d]">
+                                {confirmedBy
+                                  ? `Ya confirmado por ${confirmedBy}`
+                                  : member.role === 'child'
+                                    ? 'Niño/a'
+                                    : 'Adulto'}
+                              </p>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="extraCompanionsNote"
+                    className="block text-sm font-bold text-[#23394d] mb-1.5"
+                  >
+                    Nota adicional sobre tu asistencia (opcional)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                      <ToyStackingRingsIcon className="w-5 h-5" />
+                    </span>
+                    <input
+                      id="extraCompanionsNote"
+                      type="text"
+                      value={extraCompanionsNote}
+                      onChange={(e) => setExtraCompanionsNote(e.target.value)}
+                      placeholder="Ej: Llegamos tipo 4pm"
+                      className="cloud-input cloud-input-toy"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {attending && !alreadyRegisteredByFamily && !hasNominalMembers && (
               <div className="space-y-4 pt-2">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-4 rounded-2xl bg-white border border-sky-100 flex items-center justify-between gap-3">
@@ -1186,9 +1582,19 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setAdultsCount((c) => Math.min(15, c + 1))}
+                        disabled={
+                          Boolean(group && adultsCount + childrenCount >= group.remainingSeats) ||
+                          adultsCount >= 15
+                        }
+                        onClick={() =>
+                          setAdultsCount((c) => {
+                            const maxTotal = group ? group.remainingSeats : 15;
+                            if (c + childrenCount >= maxTotal) return c;
+                            return Math.min(15, c + 1);
+                          })
+                        }
                         aria-label="Sumar un adulto"
-                        className="w-11 h-11 rounded-full border border-sky-200 bg-sky-50/70 flex items-center justify-center text-[#23394d] active:scale-95 cursor-pointer"
+                        className="w-11 h-11 rounded-full border border-sky-200 bg-sky-50/70 flex items-center justify-center text-[#23394d] active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
@@ -1217,9 +1623,19 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setChildrenCount((c) => Math.min(15, c + 1))}
+                        disabled={
+                          Boolean(group && adultsCount + childrenCount >= group.remainingSeats) ||
+                          childrenCount >= 15
+                        }
+                        onClick={() =>
+                          setChildrenCount((c) => {
+                            const maxTotal = group ? group.remainingSeats : 15;
+                            if (adultsCount + c >= maxTotal) return c;
+                            return Math.min(15, c + 1);
+                          })
+                        }
                         aria-label="Sumar un niño"
-                        className="w-11 h-11 rounded-full border border-sky-200 bg-sky-50/70 flex items-center justify-center text-[#23394d] active:scale-95 cursor-pointer"
+                        className="w-11 h-11 rounded-full border border-sky-200 bg-sky-50/70 flex items-center justify-center text-[#23394d] active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
@@ -1227,12 +1643,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   </div>
                 </div>
 
-                {group && adultsCount + childrenCount > group.remainingSeats && (
-                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-                    <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                {group && adultsCount + childrenCount >= group.remainingSeats && (
+                  <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-xs text-[#23394d] flex items-start gap-2">
+                    <Info className="w-4 h-4 text-[#5a9fd4] shrink-0 mt-0.5" />
                     <span>
-                      Aviso: De los {group.reservedSeats} cupos sugeridos para este grupo, quedan{' '}
-                      <strong>{group.remainingSeats}</strong> disponibles. Si deseas confirmar más cupos o ya anotaron a alguien, revísalo arriba o avisa a Germán y Diana.
+                      Alcanzaste el máximo de{' '}
+                      <strong>
+                        {group.remainingSeats} cupo{group.remainingSeats === 1 ? '' : 's'} restante{group.remainingSeats === 1 ? '' : 's'}
+                      </strong>{' '}
+                      disponible{group.remainingSeats === 1 ? '' : 's'} para {group.groupName}.
                     </span>
                   </div>
                 )}
@@ -1263,6 +1682,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                                 setCompanionNames((prev) =>
                                   prev.map((item, i) => (i === idx ? val : item)),
                                 );
+                                setConfirmDistinctGuests(false);
                               }}
                               placeholder={
                                 isAdult
@@ -1277,6 +1697,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     </div>
                   </div>
                 )}
+
+                {renderNameOverlapAlert('step2')}
 
                 <div>
                   <label
@@ -1857,7 +2279,13 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       })`
                     : 'No podré asistir'}
               </p>
-              {compiledCompanionsNotes && !alreadyRegisteredByFamily && (
+              {hasNominalMembers && attending && !alreadyRegisteredByFamily && selectedMembersList.length > 0 && (
+                <p>
+                  • Integrantes seleccionados:{' '}
+                  {selectedMembersList.map((m) => m.name).join(', ')}
+                </p>
+              )}
+              {!hasNominalMembers && compiledCompanionsNotes && !alreadyRegisteredByFamily && (
                 <p>• Acompañantes: {compiledCompanionsNotes}</p>
               )}
               <p>
@@ -1878,6 +2306,70 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       ? customGiftNote || 'Otro detalle sorpresa'
                       : 'Solo confirmación de asistencia'}
               </p>
+            </div>
+          </div>
+        )}
+
+        {groupConflict && (
+          <div
+            role="alert"
+            className="mt-4 p-4 rounded-2xl bg-amber-50 border border-amber-300 space-y-3 text-left"
+          >
+            <div className="flex items-start gap-2.5 text-sm text-amber-950">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold">Tu familia acaba de registrar cupos en este enlace</p>
+                <p className="text-xs sm:text-sm text-amber-900">{groupConflict.message}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAttending(true);
+                  setAlreadyRegisteredByFamily(true);
+                  setSelectedMemberIds([]);
+                  setGroupConflict(null);
+                  setErrorMsg(null);
+                }}
+                className="btn-cloud-primary !min-h-[42px] text-xs !px-4"
+              >
+                <UserCheck className="w-4 h-4" />
+                <span>Cambiar a &ldquo;Ya me anotó un familiar&rdquo; (0 cupos)</span>
+              </button>
+
+              {(groupConflict.code === 'GROUP_SEATS_EXCEEDED' ||
+                groupConflict.code === 'MEMBERS_ALREADY_CONFIRMED') &&
+                !isGroupFull && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGroupConflict(null);
+                      setErrorMsg(null);
+                      goToStepWithClouds(2);
+                    }}
+                    className="btn-cloud-secondary !min-h-[42px] text-xs !px-4"
+                  >
+                    <span>Ajustar cupos / integrantes</span>
+                  </button>
+                )}
+
+              {(groupConflict.code === 'NAME_OVERLAP' ||
+                groupConflict.code === 'DUPLICATE_PHONE') &&
+                !isGroupFull && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDistinctGuests(true);
+                      setGroupConflict(null);
+                      setErrorMsg(null);
+                    }}
+                    className="btn-cloud-secondary !min-h-[42px] text-xs !px-4"
+                  >
+                    <span>Son personas distintas, confirmar igual</span>
+                  </button>
+                )}
             </div>
           </div>
         )}

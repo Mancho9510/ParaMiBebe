@@ -188,6 +188,13 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
             <p className="text-xs text-[#4e677d] mt-0.5 leading-snug">
               {group.customMessage}
             </p>
+            {group.confirmedSeatsCount > 0 && (
+              <p className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-[11px] font-bold text-[#23394d]">
+                {group.remainingSeats === 0
+                  ? `✓ Cupos de tu familia confirmados (${group.confirmedSeatsCount}/${group.reservedSeats}) · Entra para dejar tu mensaje o regalo`
+                  : `${group.confirmedSeatsCount} de ${group.reservedSeats} cupos anotados · quedan ${group.remainingSeats}`}
+              </p>
+            )}
           </motion.div>
         )}
 

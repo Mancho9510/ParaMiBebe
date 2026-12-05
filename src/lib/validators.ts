@@ -36,6 +36,12 @@ export const rsvpSubmissionSchema = z
       .optional()
       .nullable()
       .transform((v) => (v ? v.trim().toLowerCase() : null)),
+    selectedMemberIds: z
+      .array(z.string().trim().min(1).max(60))
+      .max(20)
+      .optional()
+      .default([]),
+    confirmDistinctGuests: z.boolean().optional().default(false),
     giftMode: z.enum(['communal', 'individual', 'envelope', 'other', 'none']),
     selectedGiftId: z.string().uuid().optional().nullable(),
     contributionAmount: z.number().int().min(0).max(50000000).optional().default(0),
@@ -77,12 +83,22 @@ export const rsvpSubmissionSchema = z
     idempotencyKey: z.string().trim().max(80).optional().nullable(),
   })
   .superRefine((data, ctx) => {
-    if (data.attending && !data.alreadyRegisteredByFamily && data.adultsCount < 1) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['adultsCount'],
-        message: 'Si vas a asistir, indica al menos 1 adulto.',
-      });
+    if (data.attending && !data.alreadyRegisteredByFamily) {
+      if (data.selectedMemberIds.length > 0) {
+        if (data.adultsCount + data.childrenCount < 1) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['adultsCount'],
+            message: 'Selecciona al menos un integrante de tu familia.',
+          });
+        }
+      } else if (data.adultsCount < 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['adultsCount'],
+          message: 'Si vas a asistir, indica al menos 1 adulto.',
+        });
+      }
     }
     if ((data.giftMode === 'communal' || data.giftMode === 'individual') && !data.selectedGiftId) {
       ctx.addIssue({
@@ -197,6 +213,17 @@ export const settingsPatchSchema = z.object({
   communalShortfallNote: z.string().max(300).transform(cleanText).optional(),
 });
 
+export const groupMemberSchema = z.object({
+  id: z.string().trim().min(1).max(60).optional(),
+  name: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 60, {
+      message: 'El nombre de cada integrante debe tener entre 2 y 60 caracteres.',
+    }),
+  role: z.enum(['adult', 'child']).default('adult'),
+});
+
 export const groupInputSchema = z.object({
   slug: z
     .string()
@@ -208,6 +235,49 @@ export const groupInputSchema = z.object({
   groupName: z.string().transform(cleanText).refine((v) => v.length >= 2 && v.length <= 100),
   customMessage: z.string().transform(cleanText).refine((v) => v.length >= 5 && v.length <= 300),
   reservedSeats: z.number().int().min(1).max(20).optional().default(2),
+  members: z.array(groupMemberSchema).max(20).optional().default([]),
+});
+
+export const groupPatchSchema = z.object({
+  groupName: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 100)
+    .optional(),
+  customMessage: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 5 && v.length <= 300)
+    .optional(),
+  reservedSeats: z.number().int().min(1).max(20).optional(),
+  members: z.array(groupMemberSchema).max(20).optional(),
+});
+
+export const adminRsvpPatchSchema = z.object({
+  showDedicationPublicly: z.boolean().optional(),
+  dedicationMessage: z
+    .string()
+    .max(500)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v ? cleanText(v) : null)),
+  attending: z.boolean().optional(),
+  alreadyRegisteredByFamily: z.boolean().optional(),
+  adultsCount: z.number().int().min(0).max(15).optional(),
+  childrenCount: z.number().int().min(0).max(15).optional(),
+  companionsNotes: z
+    .string()
+    .max(240)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v ? cleanText(v) : null)),
+  groupSlug: z
+    .string()
+    .max(80)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v ? v.trim().toLowerCase() : null)),
+  confirmedMemberIds: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
 });
 
 export const adminLoginSchema = z.object({
@@ -218,4 +288,7 @@ export type RsvpSubmissionInput = z.infer<typeof rsvpSubmissionSchema>;
 export type GiftInput = z.infer<typeof giftInputSchema>;
 export type GiftPatchInput = z.infer<typeof giftPatchSchema>;
 export type SettingsPatchInput = z.infer<typeof settingsPatchSchema>;
+export type GroupMemberInput = z.infer<typeof groupMemberSchema>;
 export type GroupInput = z.infer<typeof groupInputSchema>;
+export type GroupPatchInput = z.infer<typeof groupPatchSchema>;
+export type AdminRsvpPatchInput = z.infer<typeof adminRsvpPatchSchema>;

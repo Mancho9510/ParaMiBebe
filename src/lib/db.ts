@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAdminPasswordConfig } from './auth';
+import { findServerGroupConflicts, normalizePersonName } from './family-dedup';
 import { formatCop } from './format';
 import { sanitizeBootstrapForPublic } from './sanitize';
 import type {
@@ -13,24 +14,37 @@ import type {
   DatabaseState,
   EventSettings,
   GiftRecord,
+  GroupMember,
   InvitationGroup,
   PrivateContribution,
   PrivateRsvp,
   PublicBootstrapPayload,
 } from './types';
 import type {
+  AdminRsvpPatchInput,
   GiftInput,
   GiftPatchInput,
   GroupInput,
+  GroupMemberInput,
+  GroupPatchInput,
   RsvpSubmissionInput,
   SettingsPatchInput,
 } from './validators';
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  code?: string;
+  details?: Record<string, unknown>;
+  constructor(
+    message: string,
+    status = 400,
+    code?: string,
+    details?: Record<string, unknown>,
+  ) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -431,6 +445,56 @@ function mapSettingsFromDb(row: Record<string, unknown>): EventSettings {
   };
 }
 
+function normalizeGroupMembers(raw: unknown): GroupMember[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const result: GroupMember[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim().replace(/\s+/g, ' ') : '';
+    if (name.length < 2) continue;
+    const rawId = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : crypto.randomUUID();
+    const id = seenIds.has(rawId) ? crypto.randomUUID() : rawId;
+    seenIds.add(id);
+    const role = obj.role === 'child' ? 'child' : 'adult';
+    result.push({ id, name, role });
+  }
+  return result;
+}
+
+function normalizeMemberInputs(members: GroupMemberInput[] | undefined): GroupMember[] {
+  if (!members || members.length === 0) return [];
+  const seenIds = new Set<string>();
+  return members.map((m) => {
+    const baseId = m.id?.trim() || crypto.randomUUID();
+    const id = seenIds.has(baseId) ? crypto.randomUUID() : baseId;
+    seenIds.add(id);
+    return {
+      id,
+      name: m.name,
+      role: m.role === 'child' ? 'child' : 'adult',
+    };
+  });
+}
+
+function normalizeStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim());
+}
+
+function isMissingColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const msg = (error.message || '').toLowerCase();
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    msg.includes('could not find') && msg.includes('column')
+  );
+}
+
 function mapGroupFromDb(row: Record<string, unknown>): InvitationGroup {
   return {
     id: String(row.id),
@@ -438,6 +502,7 @@ function mapGroupFromDb(row: Record<string, unknown>): InvitationGroup {
     groupName: String(row.group_name),
     customMessage: String(row.custom_message),
     reservedSeats: Number(row.reserved_seats ?? 2),
+    members: normalizeGroupMembers(row.members),
     createdAt: String(row.created_at ?? new Date().toISOString()),
   };
 }
@@ -459,13 +524,22 @@ function mapGiftFromDb(row: Record<string, unknown>): GiftRecord {
 }
 
 function mapRsvpFromDb(row: Record<string, unknown>): PrivateRsvp {
+  const attending = Boolean(row.attending);
+  const adultsCount = Number(row.adults_count ?? 1);
+  const childrenCount = Number(row.children_count ?? 0);
+  const alreadyRegisteredByFamily =
+    Boolean(row.already_registered_by_family) ||
+    (attending && adultsCount === 0 && childrenCount === 0);
+
   return {
     id: String(row.id),
     guestName: String(row.guest_name),
     guestPhone: String(row.guest_phone),
-    attending: Boolean(row.attending),
-    adultsCount: Number(row.adults_count ?? 1),
-    childrenCount: Number(row.children_count ?? 0),
+    attending,
+    alreadyRegisteredByFamily,
+    confirmedMemberIds: normalizeStringArray(row.confirmed_member_ids),
+    adultsCount,
+    childrenCount,
     companionsNotes: row.companions_notes ? String(row.companions_notes) : null,
     groupSlug: row.group_slug ? String(row.group_slug) : null,
     giftMode: row.gift_mode as PrivateRsvp['giftMode'],
@@ -542,23 +616,82 @@ export async function getBootstrapData(groupSlug?: string | null): Promise<Publi
   return sanitizeBootstrapForPublic(state, matchedGroup);
 }
 
+function resolveGroupMemberAllocation(
+  group: InvitationGroup | undefined,
+  input: RsvpSubmissionInput,
+): {
+  effectiveAttending: boolean;
+  effectiveAdults: number;
+  effectiveChildren: number;
+  effectiveCompanionsNotes: string | null;
+  effectiveMemberIds: string[];
+} {
+  const effectiveAttending = input.alreadyRegisteredByFamily ? true : input.attending;
+  if (!effectiveAttending || input.alreadyRegisteredByFamily) {
+    return {
+      effectiveAttending,
+      effectiveAdults: 0,
+      effectiveChildren: 0,
+      effectiveCompanionsNotes: input.alreadyRegisteredByFamily
+        ? 'Cupo ya contado por un familiar del grupo'
+        : input.companionsNotes ?? null,
+      effectiveMemberIds: [],
+    };
+  }
+
+  const groupMembers = group?.members ?? [];
+  const requestedIds = Array.from(new Set(input.selectedMemberIds ?? []));
+
+  if (groupMembers.length > 0 && requestedIds.length > 0) {
+    const memberMap = new Map(groupMembers.map((m) => [m.id, m]));
+    const matchedMembers: GroupMember[] = [];
+    for (const memberId of requestedIds) {
+      const found = memberMap.get(memberId);
+      if (!found) {
+        throw new ApiError(
+          'Uno de los integrantes seleccionados ya no pertenece al grupo. Recarga la página e intenta de nuevo.',
+          400,
+        );
+      }
+      matchedMembers.push(found);
+    }
+
+    const effectiveAdults = matchedMembers.filter((m) => m.role === 'adult').length;
+    const effectiveChildren = matchedMembers.filter((m) => m.role === 'child').length;
+
+    let effectiveCompanionsNotes = input.companionsNotes?.trim() || null;
+    if (!effectiveCompanionsNotes) {
+      const normalizedGuest = normalizePersonName(input.guestName);
+      const companionLabels = matchedMembers
+        .filter((m) => normalizePersonName(m.name) !== normalizedGuest)
+        .map((m) => m.name);
+      effectiveCompanionsNotes = companionLabels.length > 0 ? companionLabels.join(', ') : null;
+    }
+
+    return {
+      effectiveAttending,
+      effectiveAdults,
+      effectiveChildren,
+      effectiveCompanionsNotes,
+      effectiveMemberIds: matchedMembers.map((m) => m.id),
+    };
+  }
+
+  return {
+    effectiveAttending,
+    effectiveAdults: input.adultsCount,
+    effectiveChildren: input.childrenCount,
+    effectiveCompanionsNotes: input.companionsNotes ?? null,
+    effectiveMemberIds: [],
+  };
+}
+
 export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   rsvpId: string;
   giftTitle: string | null;
   allocations: CommunalAllocationResult[];
   overflowToEnvelope: number;
 }> {
-  const effectiveAttending = input.alreadyRegisteredByFamily ? true : input.attending;
-  const effectiveAdults = input.alreadyRegisteredByFamily
-    ? 0
-    : effectiveAttending
-      ? input.adultsCount
-      : 0;
-  const effectiveChildren = input.alreadyRegisteredByFamily
-    ? 0
-    : effectiveAttending
-      ? input.childrenCount
-      : 0;
   const overflowToEnvelope = input.giftMode === 'communal' ? input.overflowToEnvelope ?? 0 : 0;
 
   const buildCustomGiftNote = (): string | null => {
@@ -577,6 +710,41 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
       const state = await readLocalState();
+      const normalizedSlug = input.groupSlug?.trim().toLowerCase() || '';
+      const matchedGroup = normalizedSlug
+        ? state.groups.find((g) => g.slug.toLowerCase() === normalizedSlug)
+        : undefined;
+
+      const {
+        effectiveAttending,
+        effectiveAdults,
+        effectiveChildren,
+        effectiveCompanionsNotes,
+        effectiveMemberIds,
+      } = resolveGroupMemberAllocation(matchedGroup, input);
+
+      if (matchedGroup) {
+        const existingGroupRsvps = state.rsvps.filter(
+          (r) => r.groupSlug?.trim().toLowerCase() === normalizedSlug,
+        );
+        const conflict = findServerGroupConflicts({
+          guestName: input.guestName,
+          guestPhone: input.guestPhone,
+          attending: effectiveAttending,
+          alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
+          adultsCount: effectiveAdults,
+          childrenCount: effectiveChildren,
+          companionsNotes: effectiveCompanionsNotes,
+          selectedMemberIds: effectiveMemberIds,
+          confirmDistinctGuests: Boolean(input.confirmDistinctGuests),
+          group: matchedGroup,
+          existingGroupRsvps,
+        });
+        if (conflict) {
+          throw new ApiError(conflict.message, 409, conflict.code, conflict.details);
+        }
+      }
+
       let giftTitle: string | null = null;
       let targetGift: GiftRecord | undefined;
       const allocations: CommunalAllocationResult[] = [];
@@ -663,10 +831,11 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
         guestPhone: input.guestPhone,
         attending: effectiveAttending,
         alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
+        confirmedMemberIds: effectiveMemberIds,
         adultsCount: effectiveAdults,
         childrenCount: effectiveChildren,
-        companionsNotes: input.companionsNotes ?? null,
-        groupSlug: input.groupSlug ?? null,
+        companionsNotes: effectiveCompanionsNotes,
+        groupSlug: matchedGroup ? matchedGroup.slug : input.groupSlug ?? null,
         giftMode: input.giftMode,
         selectedGiftId: targetGift?.id ?? null,
         customGiftNote: buildCustomGiftNote(),
@@ -707,6 +876,60 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   }
 
   const supabase = getSupabaseAdmin();
+  const normalizedSlug = input.groupSlug?.trim().toLowerCase() || '';
+  let matchedGroup: InvitationGroup | undefined;
+  let existingGroupRsvps: PrivateRsvp[] = [];
+
+  if (normalizedSlug) {
+    const [groupRes, rsvpsRes] = await Promise.all([
+      supabase
+        .from('invitation_groups')
+        .select('*')
+        .ilike('slug', normalizedSlug)
+        .maybeSingle(),
+      supabase
+        .from('rsvps')
+        .select('*')
+        .ilike('group_slug', normalizedSlug)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    if (groupRes.error) throw new Error(groupRes.error.message);
+    if (rsvpsRes.error) throw new Error(rsvpsRes.error.message);
+
+    if (groupRes.data) {
+      matchedGroup = mapGroupFromDb(groupRes.data);
+    }
+    existingGroupRsvps = (rsvpsRes.data || []).map(mapRsvpFromDb);
+  }
+
+  const {
+    effectiveAttending,
+    effectiveAdults,
+    effectiveChildren,
+    effectiveCompanionsNotes,
+    effectiveMemberIds,
+  } = resolveGroupMemberAllocation(matchedGroup, input);
+
+  if (matchedGroup) {
+    const conflict = findServerGroupConflicts({
+      guestName: input.guestName,
+      guestPhone: input.guestPhone,
+      attending: effectiveAttending,
+      alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
+      adultsCount: effectiveAdults,
+      childrenCount: effectiveChildren,
+      companionsNotes: effectiveCompanionsNotes,
+      selectedMemberIds: effectiveMemberIds,
+      confirmDistinctGuests: Boolean(input.confirmDistinctGuests),
+      group: matchedGroup,
+      existingGroupRsvps,
+    });
+    if (conflict) {
+      throw new ApiError(conflict.message, 409, conflict.code, conflict.details);
+    }
+  }
+
   const rpcAllocationsPayload =
     input.giftMode === 'communal' && input.selectedGiftId
       ? [
@@ -723,8 +946,8 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
       p_attending: effectiveAttending,
       p_adults_count: effectiveAdults,
       p_children_count: effectiveChildren,
-      p_companions_notes: input.companionsNotes ?? null,
-      p_group_slug: input.groupSlug ?? null,
+      p_companions_notes: effectiveCompanionsNotes,
+      p_group_slug: matchedGroup ? matchedGroup.slug : input.groupSlug ?? null,
       p_gift_mode: input.giftMode,
       p_selected_gift_id: input.selectedGiftId ?? null,
       p_custom_gift_note: buildCustomGiftNote(),
@@ -733,6 +956,8 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
       p_public_display_alias: input.publicDisplayAlias ?? null,
       p_delivery_method: input.deliveryMethod ?? null,
       p_allocations: rpcAllocationsPayload,
+      p_already_registered_by_family: Boolean(input.alreadyRegisteredByFamily),
+      p_confirmed_member_ids: effectiveMemberIds,
     },
   );
 
@@ -758,6 +983,20 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
       msg.toLowerCase().includes('could not find the function');
 
     if (!isMissingRpc) {
+      if (msg.startsWith('CONFLICT_MEMBERS:')) {
+        throw new ApiError(
+          msg.slice('CONFLICT_MEMBERS:'.length).trim(),
+          409,
+          'MEMBERS_ALREADY_CONFIRMED',
+        );
+      }
+      if (msg.startsWith('CONFLICT_GROUP_SEATS:')) {
+        throw new ApiError(
+          msg.slice('CONFLICT_GROUP_SEATS:'.length).trim(),
+          409,
+          'GROUP_SEATS_EXCEEDED',
+        );
+      }
       if (msg.startsWith('CONFLICT:')) {
         throw new ApiError(msg.slice('CONFLICT:'.length).trim(), 409);
       }
@@ -873,27 +1112,45 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
     giftTitle = targetGift.title;
   }
 
-  const { data: rsvpInserted, error: rsvpErr } = await supabase
+  const baseRsvpRow = {
+    guest_name: input.guestName,
+    guest_phone: input.guestPhone,
+    attending: effectiveAttending,
+    adults_count: effectiveAdults,
+    children_count: effectiveChildren,
+    companions_notes: effectiveCompanionsNotes,
+    group_slug: matchedGroup ? matchedGroup.slug : input.groupSlug ?? null,
+    gift_mode: input.giftMode,
+    selected_gift_id: targetGift?.id ?? null,
+    custom_gift_note: buildCustomGiftNote(),
+    dedication_message: input.dedicationMessage ?? null,
+    show_dedication_publicly: Boolean(input.dedicationMessage?.trim()),
+    public_display_alias: input.publicDisplayAlias ?? null,
+  };
+
+  let { data: rsvpInserted, error: rsvpErr } = await supabase
     .from('rsvps')
     .insert({
-      guest_name: input.guestName,
-      guest_phone: input.guestPhone,
-      attending: effectiveAttending,
-      adults_count: effectiveAdults,
-      children_count: effectiveChildren,
-      companions_notes: input.companionsNotes ?? null,
-      group_slug: input.groupSlug ?? null,
-      gift_mode: input.giftMode,
-      selected_gift_id: targetGift?.id ?? null,
-      custom_gift_note: buildCustomGiftNote(),
-      dedication_message: input.dedicationMessage ?? null,
-      show_dedication_publicly: Boolean(input.dedicationMessage?.trim()),
-      public_display_alias: input.publicDisplayAlias ?? null,
+      ...baseRsvpRow,
+      already_registered_by_family: Boolean(input.alreadyRegisteredByFamily),
+      confirmed_member_ids: effectiveMemberIds,
     })
     .select('id')
     .single();
 
-  if (rsvpErr) throw new Error(rsvpErr.message);
+  if (rsvpErr && isMissingColumnError(rsvpErr)) {
+    const retry = await supabase
+      .from('rsvps')
+      .insert(baseRsvpRow)
+      .select('id')
+      .single();
+    rsvpInserted = retry.data;
+    rsvpErr = retry.error;
+  }
+
+  if (rsvpErr || !rsvpInserted) {
+    throw new Error(rsvpErr?.message || 'No se pudo guardar la confirmación.');
+  }
 
   if (targetGift && allocations.length > 0) {
     const delivery =
@@ -1099,9 +1356,9 @@ export async function deleteContribution(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-export async function updateRsvpModeration(
+export async function updateRsvpAdmin(
   id: string,
-  patch: { showDedicationPublicly?: boolean; dedicationMessage?: string | null },
+  patch: AdminRsvpPatchInput,
 ): Promise<PrivateRsvp> {
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
@@ -1109,8 +1366,54 @@ export async function updateRsvpModeration(
       const idx = state.rsvps.findIndex((r) => r.id === id);
       if (idx === -1) throw new ApiError('Confirmación no encontrada.', 404);
       const current = state.rsvps[idx];
+
+      let attending = patch.attending !== undefined ? patch.attending : current.attending;
+      let alreadyRegisteredByFamily =
+        patch.alreadyRegisteredByFamily !== undefined
+          ? patch.alreadyRegisteredByFamily
+          : Boolean(current.alreadyRegisteredByFamily);
+      let adultsCount =
+        patch.adultsCount !== undefined ? patch.adultsCount : current.adultsCount;
+      let childrenCount =
+        patch.childrenCount !== undefined ? patch.childrenCount : current.childrenCount;
+      let companionsNotes =
+        patch.companionsNotes !== undefined ? patch.companionsNotes : current.companionsNotes;
+      let confirmedMemberIds =
+        patch.confirmedMemberIds !== undefined
+          ? patch.confirmedMemberIds
+          : current.confirmedMemberIds ?? [];
+
+      if (patch.alreadyRegisteredByFamily === true) {
+        attending = true;
+        adultsCount = 0;
+        childrenCount = 0;
+        confirmedMemberIds = [];
+        if (patch.companionsNotes === undefined) {
+          companionsNotes = 'Cupo ya contado por un familiar del grupo';
+        }
+      } else if (attending === false) {
+        alreadyRegisteredByFamily = false;
+        adultsCount = 0;
+        childrenCount = 0;
+        confirmedMemberIds = [];
+      } else if (
+        (patch.adultsCount !== undefined && patch.adultsCount > 0) ||
+        (patch.childrenCount !== undefined && patch.childrenCount > 0)
+      ) {
+        if (patch.alreadyRegisteredByFamily === undefined) {
+          alreadyRegisteredByFamily = false;
+        }
+      }
+
       const updated: PrivateRsvp = {
         ...current,
+        attending,
+        alreadyRegisteredByFamily,
+        adultsCount,
+        childrenCount,
+        companionsNotes,
+        groupSlug: patch.groupSlug !== undefined ? patch.groupSlug : current.groupSlug,
+        confirmedMemberIds,
         showDedicationPublicly:
           patch.showDedicationPublicly !== undefined
             ? patch.showDedicationPublicly
@@ -1134,16 +1437,78 @@ export async function updateRsvpModeration(
   if (patch.dedicationMessage !== undefined) {
     dbPatch.dedication_message = patch.dedicationMessage;
   }
+  if (patch.groupSlug !== undefined) {
+    dbPatch.group_slug = patch.groupSlug;
+  }
 
-  const { data, error } = await supabase
+  if (patch.alreadyRegisteredByFamily === true) {
+    dbPatch.attending = true;
+    dbPatch.already_registered_by_family = true;
+    dbPatch.adults_count = 0;
+    dbPatch.children_count = 0;
+    dbPatch.confirmed_member_ids = [];
+    dbPatch.companions_notes =
+      patch.companionsNotes !== undefined
+        ? patch.companionsNotes
+        : 'Cupo ya contado por un familiar del grupo';
+  } else {
+    if (patch.attending !== undefined) {
+      dbPatch.attending = patch.attending;
+      if (patch.attending === false) {
+        dbPatch.already_registered_by_family = false;
+        dbPatch.adults_count = 0;
+        dbPatch.children_count = 0;
+        dbPatch.confirmed_member_ids = [];
+      }
+    }
+    if (patch.alreadyRegisteredByFamily !== undefined) {
+      dbPatch.already_registered_by_family = patch.alreadyRegisteredByFamily;
+    }
+    if (patch.adultsCount !== undefined) {
+      dbPatch.adults_count = patch.adultsCount;
+    }
+    if (patch.childrenCount !== undefined) {
+      dbPatch.children_count = patch.childrenCount;
+    }
+    if (patch.companionsNotes !== undefined) {
+      dbPatch.companions_notes = patch.companionsNotes;
+    }
+    if (patch.confirmedMemberIds !== undefined) {
+      dbPatch.confirmed_member_ids = patch.confirmedMemberIds;
+    }
+  }
+
+  let { data, error } = await supabase
     .from('rsvps')
     .update(dbPatch)
     .eq('id', id)
     .select('*')
     .maybeSingle();
+
+  if (error && isMissingColumnError(error)) {
+    const fallbackPatch = { ...dbPatch };
+    delete fallbackPatch.already_registered_by_family;
+    delete fallbackPatch.confirmed_member_ids;
+    const retry = await supabase
+      .from('rsvps')
+      .update(fallbackPatch)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
+
   if (error) throw new Error(error.message);
   if (!data) throw new ApiError('Confirmación no encontrada.', 404);
   return mapRsvpFromDb(data);
+}
+
+export async function updateRsvpModeration(
+  id: string,
+  patch: { showDedicationPublicly?: boolean; dedicationMessage?: string | null },
+): Promise<PrivateRsvp> {
+  return updateRsvpAdmin(id, patch);
 }
 
 export async function deleteRsvp(id: string): Promise<void> {
@@ -1204,6 +1569,9 @@ export async function updateEventSettings(patch: SettingsPatchInput): Promise<Ev
 }
 
 export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
+  const normalizedMembers = normalizeMemberInputs(input.members);
+  const effectiveSeats = Math.max(input.reservedSeats ?? 2, normalizedMembers.length);
+
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
       const state = await readLocalState();
@@ -1215,7 +1583,8 @@ export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
         slug: input.slug,
         groupName: input.groupName,
         customMessage: input.customMessage,
-        reservedSeats: input.reservedSeats ?? 2,
+        reservedSeats: effectiveSeats,
+        members: normalizedMembers,
         createdAt: new Date().toISOString(),
       };
       state.groups.unshift(created);
@@ -1225,22 +1594,121 @@ export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
+  const baseRow = {
+    slug: input.slug,
+    group_name: input.groupName,
+    custom_message: input.customMessage,
+    reserved_seats: effectiveSeats,
+  };
+
+  let { data, error } = await supabase
     .from('invitation_groups')
     .insert({
-      slug: input.slug,
-      group_name: input.groupName,
-      custom_message: input.customMessage,
-      reserved_seats: input.reservedSeats ?? 2,
+      ...baseRow,
+      members: normalizedMembers,
     })
     .select('*')
     .single();
+
+  if (error && isMissingColumnError(error)) {
+    const retry = await supabase
+      .from('invitation_groups')
+      .insert(baseRow)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+
   if (error) {
     if (error.code === '23505') {
       throw new ApiError('Ya existe un grupo con ese identificador (slug).', 409);
     }
     throw new Error(error.message);
   }
+  return mapGroupFromDb(data);
+}
+
+export async function updateGroup(
+  id: string,
+  patch: GroupPatchInput,
+): Promise<InvitationGroup> {
+  const normalizedMembers =
+    patch.members !== undefined ? normalizeMemberInputs(patch.members) : undefined;
+
+  if (!isSupabaseConfigured()) {
+    return withLocalLock(async () => {
+      const state = await readLocalState();
+      const idx = state.groups.findIndex((g) => g.id === id);
+      if (idx === -1) throw new ApiError('Grupo no encontrado.', 404);
+      const current = state.groups[idx];
+      const nextMembers = normalizedMembers ?? current.members ?? [];
+      const nextSeats = Math.max(
+        patch.reservedSeats ?? current.reservedSeats,
+        nextMembers.length,
+      );
+      const updated: InvitationGroup = {
+        ...current,
+        groupName: patch.groupName ?? current.groupName,
+        customMessage: patch.customMessage ?? current.customMessage,
+        reservedSeats: nextSeats,
+        members: nextMembers,
+      };
+      state.groups[idx] = updated;
+      await writeLocalState(state);
+      return updated;
+    });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: currentRow, error: fetchErr } = await supabase
+    .from('invitation_groups')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (fetchErr) throw new Error(fetchErr.message);
+  if (!currentRow) throw new ApiError('Grupo no encontrado.', 404);
+  const currentGroup = mapGroupFromDb(currentRow);
+
+  const nextMembers = normalizedMembers ?? currentGroup.members ?? [];
+  const nextSeats = Math.max(
+    patch.reservedSeats ?? currentGroup.reservedSeats,
+    nextMembers.length,
+  );
+
+  const dbPatch: Record<string, unknown> = {};
+  if (patch.groupName !== undefined) dbPatch.group_name = patch.groupName;
+  if (patch.customMessage !== undefined) dbPatch.custom_message = patch.customMessage;
+  if (patch.reservedSeats !== undefined || normalizedMembers !== undefined) {
+    dbPatch.reserved_seats = nextSeats;
+  }
+  if (normalizedMembers !== undefined) {
+    dbPatch.members = nextMembers;
+  }
+
+  let { data, error } = await supabase
+    .from('invitation_groups')
+    .update(dbPatch)
+    .eq('id', id)
+    .select('*')
+    .maybeSingle();
+
+  if (error && isMissingColumnError(error)) {
+    const fallbackPatch = { ...dbPatch };
+    delete fallbackPatch.members;
+    const retry = await supabase
+      .from('invitation_groups')
+      .update(fallbackPatch)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error) throw new Error(error.message);
+  if (!data) throw new ApiError('Grupo no encontrado.', 404);
   return mapGroupFromDb(data);
 }
 

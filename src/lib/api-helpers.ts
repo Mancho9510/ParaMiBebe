@@ -4,7 +4,14 @@ import { ApiError } from './db';
 
 export function handleApiError(error: unknown): NextResponse {
   if (error instanceof ApiError) {
-    return NextResponse.json({ error: error.message }, { status: error.status });
+    return NextResponse.json(
+      {
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.details ? { details: error.details } : {}),
+      },
+      { status: error.status },
+    );
   }
   if (error instanceof ZodError) {
     const first = error.issues[0];

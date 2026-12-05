@@ -1,0 +1,448 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { NextRequest } from 'next/server';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { POST as rsvpPost } from '@/app/api/public/rsvp/route';
+import {
+  createGroup,
+  getAdminDashboard,
+  getBootstrapData,
+  updateGroup,
+  updateRsvpAdmin,
+} from '@/lib/db';
+import {
+  countConfirmedFamilies,
+  detectAdminDuplicateWarnings,
+  namesLikelyMatch,
+  normalizePhoneDigits,
+} from '@/lib/family-dedup';
+import type { PrivateRsvp } from '@/lib/types';
+import { groupInputSchema, groupPatchSchema } from '@/lib/validators';
+
+const tmpDir = path.join(os.tmpdir(), `bebe-dedup-vitest-${process.pid}`);
+const tmpDbPath = path.join(tmpDir, 'test-db.json');
+
+beforeEach(async () => {
+  process.env.BABY_SHOWER_DATA_FILE = tmpDbPath;
+  await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+afterAll(async () => {
+  delete process.env.BABY_SHOWER_DATA_FILE;
+  await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
+  it('normaliza nombres con tildes, diminutivos y compuestos, y teléfonos con prefijo +57', () => {
+    expect(namesLikelyMatch('Sofi', 'Sofía Gómez')).toBe(true);
+    expect(namesLikelyMatch('María Gómez', 'Maria Gomez')).toBe(true);
+    expect(namesLikelyMatch('María José', 'María Fernanda')).toBe(false);
+    expect(namesLikelyMatch('Carlos Andrés Reyes', 'Carlos Reyes')).toBe(true);
+    expect(normalizePhoneDigits('+57 310 555 1234')).toBe('3105551234');
+    expect(normalizePhoneDigits('3105551234')).toBe('3105551234');
+  });
+
+  it('Capa A: bloquea sobrecupo en carrera simultánea (409 GROUP_FULL) y permite enviar como "Ya me anotó un familiar" sin perder regalo ni dedicatoria', async () => {
+    await createGroup(
+      groupInputSchema.parse({
+        slug: 'familia-cuatro',
+        groupName: 'Familia Gómez López',
+        customMessage: 'Bienvenidos',
+        reservedSeats: 4,
+      }),
+    );
+
+    const dadRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.1.0.1' },
+        body: JSON.stringify({
+          guestName: 'Carlos Gómez',
+          guestPhone: '3001112201',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 2,
+          companionsNotes: 'Laura López, Sofía, Mateo',
+          groupSlug: 'familia-cuatro',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(dadRes.status).toBe(201);
+
+    // Mamá abrió el enlace al mismo tiempo e intenta confirmar los mismos 4 cupos
+    const momDuplicateRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.1.0.2' },
+        body: JSON.stringify({
+          guestName: 'Laura López',
+          guestPhone: '3001112202',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 2,
+          companionsNotes: 'Carlos Gómez, Sofía, Mateo',
+          groupSlug: 'familia-cuatro',
+          giftMode: 'individual',
+          selectedGiftId: '11111111-1111-4111-8111-111111111106',
+          dedicationMessage: 'Con amor de mamá Laura',
+        }),
+      }),
+    );
+    expect(momDuplicateRes.status).toBe(409);
+    const conflictBody = (await momDuplicateRes.json()) as {
+      code?: string;
+      error?: string;
+    };
+    expect(conflictBody.code).toBe('GROUP_FULL');
+
+    // Mamá cambia a "Ya me anotó un familiar" en 1 clic manteniendo su regalo y dedicatoria
+    const momSafeRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.1.0.2' },
+        body: JSON.stringify({
+          guestName: 'Laura López',
+          guestPhone: '3001112202',
+          attending: true,
+          alreadyRegisteredByFamily: true,
+          adultsCount: 0,
+          childrenCount: 0,
+          groupSlug: 'familia-cuatro',
+          giftMode: 'individual',
+          selectedGiftId: '11111111-1111-4111-8111-111111111106',
+          dedicationMessage: 'Con amor de mamá Laura',
+        }),
+      }),
+    );
+    expect(momSafeRes.status).toBe(201);
+
+    const bootstrap = await getBootstrapData('familia-cuatro');
+    expect(bootstrap.group?.confirmedSeatsCount).toBe(4);
+    expect(bootstrap.group?.remainingSeats).toBe(0);
+    expect(bootstrap.stats.confirmedFamiliesCount).toBe(1);
+    expect(bootstrap.wishes).toHaveLength(1);
+    expect(bootstrap.wishes[0].message).toBe('Con amor de mamá Laura');
+
+    const gift = bootstrap.gifts.find(
+      (g) => g.id === '11111111-1111-4111-8111-111111111106',
+    );
+    expect(gift?.isReserved).toBe(true);
+  });
+
+  it('Capa B: detecta cruce de nombres y teléfono duplicado dentro del grupo (409 NAME_OVERLAP y DUPLICATE_PHONE)', async () => {
+    await createGroup(
+      groupInputSchema.parse({
+        slug: 'familia-seis-cruce',
+        groupName: 'Familia Pérez',
+        customMessage: 'Bienvenidos',
+        reservedSeats: 6,
+      }),
+    );
+
+    const firstRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.2.0.1' },
+        body: JSON.stringify({
+          guestName: 'Andrés Pérez',
+          guestPhone: '3104445566',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 1,
+          companionsNotes: 'María Gómez, Sofía',
+          groupSlug: 'familia-seis-cruce',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(firstRes.status).toBe(201);
+
+    // Mismo teléfono intentando sumar 2 cupos más -> 409 DUPLICATE_PHONE
+    const dupPhoneRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.2.0.2' },
+        body: JSON.stringify({
+          guestName: 'Abuela Rosa',
+          guestPhone: '+573104445566',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          groupSlug: 'familia-seis-cruce',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(dupPhoneRes.status).toBe(409);
+    expect(((await dupPhoneRes.json()) as { code?: string }).code).toBe(
+      'DUPLICATE_PHONE',
+    );
+
+    // Otro teléfono, pero nombre cruzado con acompañante ("María Gómez") -> 409 NAME_OVERLAP
+    const overlapRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.2.0.3' },
+        body: JSON.stringify({
+          guestName: 'María Gómez',
+          guestPhone: '3119990000',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          companionsNotes: 'Tío Juan',
+          groupSlug: 'familia-seis-cruce',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(overlapRes.status).toBe(409);
+    const overlapBody = (await overlapRes.json()) as {
+      code?: string;
+      details?: { matchedNames?: string[] };
+    };
+    expect(overlapBody.code).toBe('NAME_OVERLAP');
+    expect(overlapBody.details?.matchedNames).toContain('María Gómez');
+
+    // Con confirmDistinctGuests: true permite continuar mientras no supere los 6 cupos
+    const confirmedDistinctRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.2.0.4' },
+        body: JSON.stringify({
+          guestName: 'María Gómez',
+          guestPhone: '3119990000',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          companionsNotes: 'Tío Juan',
+          groupSlug: 'familia-seis-cruce',
+          confirmDistinctGuests: true,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(confirmedDistinctRes.status).toBe(201);
+
+    // Intentar 2 cupos más cuando solo queda 1 (6 - 3 - 2 = 1) -> 409 GROUP_SEATS_EXCEEDED
+    const exceedRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.2.0.5' },
+        body: JSON.stringify({
+          guestName: 'Prima Ana',
+          guestPhone: '3128887777',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          groupSlug: 'familia-seis-cruce',
+          confirmDistinctGuests: true,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(exceedRes.status).toBe(409);
+    expect(((await exceedRes.json()) as { code?: string }).code).toBe(
+      'GROUP_SEATS_EXCEEDED',
+    );
+  });
+
+  it('Capa C: checklist nominal bloquea integrantes ya confirmados por otro familiar y sincroniza cupos reales', async () => {
+    const createdGroup = await createGroup(
+      groupInputSchema.parse({
+        slug: 'familia-nominal',
+        groupName: 'Familia Castro Díaz',
+        customMessage: 'Nos vemos pronto',
+        reservedSeats: 4,
+        members: [
+          { name: 'Carlos Castro', role: 'adult' },
+          { name: 'Diana Díaz', role: 'adult' },
+          { name: 'Sofía Castro', role: 'child' },
+          { name: 'Mateo Castro', role: 'child' },
+        ],
+      }),
+    );
+    const members = createdGroup.members!;
+    expect(members).toHaveLength(4);
+
+    // Papá confirma solo a Carlos y Sofía
+    const dadRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.3.0.1' },
+        body: JSON.stringify({
+          guestName: 'Carlos Castro',
+          guestPhone: '3141112233',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 1,
+          groupSlug: 'familia-nominal',
+          selectedMemberIds: [members[0].id, members[2].id],
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(dadRes.status).toBe(201);
+
+    // Mamá intenta volver a marcar a Sofía -> 409 MEMBERS_ALREADY_CONFIRMED
+    const conflictRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.3.0.2' },
+        body: JSON.stringify({
+          guestName: 'Diana Díaz',
+          guestPhone: '3149998877',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 1,
+          groupSlug: 'familia-nominal',
+          selectedMemberIds: [members[1].id, members[2].id],
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(conflictRes.status).toBe(409);
+    expect(((await conflictRes.json()) as { code?: string }).code).toBe(
+      'MEMBERS_ALREADY_CONFIRMED',
+    );
+
+    // Mamá marca solo los pendientes (Diana y Mateo)
+    const momRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.3.0.3' },
+        body: JSON.stringify({
+          guestName: 'Diana Díaz',
+          guestPhone: '3149998877',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 1,
+          groupSlug: 'familia-nominal',
+          selectedMemberIds: [members[1].id, members[3].id],
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(momRes.status).toBe(201);
+
+    const bootstrap = await getBootstrapData('familia-nominal');
+    expect(bootstrap.group?.confirmedSeatsCount).toBe(4);
+    expect(bootstrap.group?.remainingSeats).toBe(0);
+    expect(bootstrap.group?.members.map((m) => m.confirmedByFirstName)).toEqual([
+      'Carlos',
+      'Diana',
+      'Carlos',
+      'Diana',
+    ]);
+    expect(bootstrap.stats.confirmedFamiliesCount).toBe(1);
+  });
+
+  it('Capa D: detecta cruces entre enlace general y grupo, corrige duplicado sin borrar regalo/dedicatoria, y valida migración 005', async () => {
+    await createGroup(
+      groupInputSchema.parse({
+        slug: 'familia-admin-d',
+        groupName: 'Familia Admin Test',
+        customMessage: 'Un abrazo',
+        reservedSeats: 3,
+      }),
+    );
+
+    // Registro 1 por el grupo
+    const r1 = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.4.0.1' },
+        body: JSON.stringify({
+          guestName: 'Pedro Admin',
+          guestPhone: '3152223344',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 1,
+          companionsNotes: 'Luisa Admin, Niño Admin',
+          groupSlug: 'familia-admin-d',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(r1.status).toBe(201);
+
+    // Registro 2 por enlace general (/) con mismo teléfono y regalo + dedicatoria
+    const r2 = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.4.0.2' },
+        body: JSON.stringify({
+          guestName: 'Luisa Admin',
+          guestPhone: '3152223344',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          giftMode: 'communal',
+          selectedGiftId: '11111111-1111-4111-8111-111111111101',
+          contributionAmount: 100000,
+          deliveryMethod: 'nequi_llave',
+          dedicationMessage: 'Bendiciones para el bebé',
+        }),
+      }),
+    );
+    expect(r2.status).toBe(201);
+    const r2Json = (await r2.json()) as { rsvpId: string };
+
+    let dashboard = await getAdminDashboard();
+    const report = detectAdminDuplicateWarnings(dashboard.rsvps, dashboard.groups);
+    expect(report.alerts.length).toBeGreaterThanOrEqual(1);
+    expect(report.rsvpWarnings[r2Json.rsvpId]?.length).toBeGreaterThanOrEqual(1);
+
+    // Admin marca r2 como "cupo ya contado por familiar" y lo asocia al grupo sin borrar regalo ni dedicatoria
+    await updateRsvpAdmin(r2Json.rsvpId, {
+      alreadyRegisteredByFamily: true,
+      groupSlug: 'familia-admin-d',
+    });
+
+    dashboard = await getAdminDashboard();
+    const updatedR2 = dashboard.rsvps.find((r) => r.id === r2Json.rsvpId)!;
+    expect(updatedR2.adultsCount).toBe(0);
+    expect(updatedR2.childrenCount).toBe(0);
+    expect(updatedR2.alreadyRegisteredByFamily).toBe(true);
+    expect(updatedR2.dedicationMessage).toBe('Bendiciones para el bebé');
+    expect(
+      dashboard.contributions.some((c) => c.rsvpId === r2Json.rsvpId && c.amount === 100000),
+    ).toBe(true);
+    expect(countConfirmedFamilies(dashboard.rsvps)).toBe(1);
+
+    // Verificar updateGroup agregando integrantes nominales
+    const grp = dashboard.groups.find((g) => g.slug === 'familia-admin-d')!;
+    const patchedGrp = await updateGroup(
+      grp.id,
+      groupPatchSchema.parse({
+        reservedSeats: 4,
+        members: [
+          { name: 'Pedro Admin', role: 'adult' },
+          { name: 'Luisa Admin', role: 'adult' },
+        ],
+      }),
+    );
+    expect(patchedGrp.reservedSeats).toBe(4);
+    expect(patchedGrp.members).toHaveLength(2);
+
+    // Verificar migración 005 SQL
+    const mig005 = await fs.readFile(
+      path.resolve(process.cwd(), 'supabase/migrations/005_family_dedup_and_members.sql'),
+      'utf8',
+    );
+    const lower005 = mig005.toLowerCase();
+    expect(lower005).toContain('already_registered_by_family');
+    expect(lower005).toContain('confirmed_member_ids');
+    expect(lower005).toContain('for update');
+    expect(lower005).toContain('conflict_group_seats');
+    expect(lower005).toContain('conflict_members');
+    expect(lower005).toContain('to service_role');
+
+    // Validar tipo PrivateRsvp en countConfirmedFamilies con mix de registros
+    const sampleRsvps: PrivateRsvp[] = [
+      { ...updatedR2, attending: true, alreadyRegisteredByFamily: true, adultsCount: 0, childrenCount: 0 },
+    ];
+    expect(countConfirmedFamilies(sampleRsvps)).toBe(0);
+  });
+});

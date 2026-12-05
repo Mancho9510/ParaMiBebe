@@ -6,6 +6,29 @@ export type DeliveryMethod = 'nequi_llave' | 'in_person' | 'envelope' | 'buy_dir
 
 export type ContributionStatus = 'pending' | 'confirmed';
 
+export type GroupMemberRole = 'adult' | 'child';
+
+export interface GroupMember {
+  id: string;
+  name: string;
+  role: GroupMemberRole;
+}
+
+export interface PublicGroupMemberStatus {
+  id: string;
+  name: string;
+  role: GroupMemberRole;
+  confirmedByFirstName: string | null;
+  confirmedRsvpId: string | null;
+}
+
+export type FamilyConflictCode =
+  | 'GROUP_FULL'
+  | 'GROUP_SEATS_EXCEEDED'
+  | 'MEMBERS_ALREADY_CONFIRMED'
+  | 'DUPLICATE_PHONE'
+  | 'NAME_OVERLAP';
+
 /** Configuración privada completa en base de datos */
 export interface EventSettings {
   id: string;
@@ -32,6 +55,7 @@ export interface InvitationGroup {
   groupName: string;
   customMessage: string;
   reservedSeats: number;
+  members?: GroupMember[];
   createdAt: string;
 }
 
@@ -57,6 +81,7 @@ export interface PrivateRsvp {
   guestPhone: string;
   attending: boolean;
   alreadyRegisteredByFamily?: boolean;
+  confirmedMemberIds?: string[];
   adultsCount: number;
   childrenCount: number;
   companionsNotes: string | null;
@@ -123,8 +148,10 @@ export interface PublicGroupConfirmedEntry {
   id: string;
   primaryFirstName: string;
   attending: boolean;
+  alreadyRegisteredByFamily: boolean;
   seatsCount: number;
   companionNames: string[];
+  confirmedMemberIds: string[];
   createdAt: string;
 }
 
@@ -135,6 +162,7 @@ export interface PublicGroupGreeting {
   reservedSeats: number;
   confirmedSeatsCount: number;
   remainingSeats: number;
+  members: PublicGroupMemberStatus[];
   confirmedEntries: PublicGroupConfirmedEntry[];
 }
 

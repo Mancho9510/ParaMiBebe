@@ -1,3 +1,10 @@
+import {
+  countConfirmedFamilies,
+  getEffectiveGroupSeats,
+  isSeatBearingAttendance,
+  namesLikelyMatch,
+  parseCompanionNamesList,
+} from './family-dedup';
 import type {
   DatabaseState,
   GiftRecord,
@@ -7,18 +14,12 @@ import type {
   PublicGift,
   PublicGroupConfirmedEntry,
   PublicGroupGreeting,
+  PublicGroupMemberStatus,
   PublicWish,
 } from './types';
 
 function extractCompanionFirstNames(notes: string | null): string[] {
-  if (!notes) return [];
-  const cleaned = notes.replace(/\[.*?\]/g, '').trim();
-  if (!cleaned) return [];
-
-  return cleaned
-    .split(/[,;\n]+|\s+y\s+/i)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
+  return parseCompanionNamesList(notes)
     .map((part) => part.split(/\s+/)[0])
     .filter(Boolean);
 }
@@ -32,27 +33,68 @@ function buildPublicGroupGreeting(
     (r) => r.groupSlug?.toLowerCase() === groupSlugLower,
   );
 
-  const confirmedEntries: PublicGroupConfirmedEntry[] = groupRsvps.map((r) => ({
-    id: r.id,
-    primaryFirstName: r.guestName.trim().split(/\s+/)[0] || 'Familiar',
-    attending: r.attending,
-    seatsCount: r.attending ? Math.max(0, r.adultsCount + r.childrenCount) : 0,
-    companionNames: r.attending ? extractCompanionFirstNames(r.companionsNotes) : [],
-    createdAt: r.createdAt,
-  }));
+  const confirmedEntries: PublicGroupConfirmedEntry[] = groupRsvps.map((r) => {
+    const isAlreadyCounted = Boolean(
+      r.alreadyRegisteredByFamily ||
+        (r.attending && r.adultsCount === 0 && r.childrenCount === 0),
+    );
+    const seatsCount =
+      r.attending && !isAlreadyCounted
+        ? Math.max(0, r.adultsCount + r.childrenCount)
+        : 0;
+    return {
+      id: r.id,
+      primaryFirstName: r.guestName.trim().split(/\s+/)[0] || 'Familiar',
+      attending: r.attending,
+      alreadyRegisteredByFamily: isAlreadyCounted,
+      seatsCount,
+      companionNames:
+        r.attending && !isAlreadyCounted
+          ? extractCompanionFirstNames(r.companionsNotes)
+          : [],
+      confirmedMemberIds: r.confirmedMemberIds ?? [],
+      createdAt: r.createdAt,
+    };
+  });
 
+  const reservedSeats = getEffectiveGroupSeats(group);
   const confirmedSeatsCount = confirmedEntries.reduce(
     (sum, entry) => sum + entry.seatsCount,
     0,
   );
 
+  const seatBearingRsvps = groupRsvps.filter(isSeatBearingAttendance);
+  const members: PublicGroupMemberStatus[] = (group.members ?? []).map((member) => {
+    const directMatch = seatBearingRsvps.find((r) =>
+      (r.confirmedMemberIds ?? []).includes(member.id),
+    );
+    const legacyMatch =
+      directMatch ??
+      seatBearingRsvps.find((r) => {
+        if ((r.confirmedMemberIds ?? []).length > 0) return false;
+        const people = [r.guestName, ...parseCompanionNamesList(r.companionsNotes)];
+        return people.some((person) => namesLikelyMatch(person, member.name));
+      });
+
+    return {
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      confirmedByFirstName: legacyMatch
+        ? legacyMatch.guestName.trim().split(/\s+/)[0] || 'Familiar'
+        : null,
+      confirmedRsvpId: legacyMatch?.id ?? null,
+    };
+  });
+
   return {
     slug: group.slug,
     groupName: group.groupName,
     customMessage: group.customMessage,
-    reservedSeats: group.reservedSeats,
+    reservedSeats,
     confirmedSeatsCount,
-    remainingSeats: Math.max(0, group.reservedSeats - confirmedSeatsCount),
+    remainingSeats: Math.max(0, reservedSeats - confirmedSeatsCount),
+    members,
     confirmedEntries,
   };
 }
@@ -170,7 +212,7 @@ export function sanitizeBootstrapForPublic(
     gifts: activeGifts,
     wishes,
     stats: {
-      confirmedFamiliesCount: state.rsvps.filter((r) => r.attending).length,
+      confirmedFamiliesCount: countConfirmedFamilies(state.rsvps),
       wishesCount: wishes.length,
     },
   };

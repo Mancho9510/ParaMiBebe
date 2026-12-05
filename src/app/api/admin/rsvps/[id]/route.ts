@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import { handleApiError } from '@/lib/api-helpers';
 import {
   forbiddenOriginResponse,
@@ -7,17 +6,8 @@ import {
   isSameOriginRequest,
   unauthorizedResponse,
 } from '@/lib/auth';
-import { deleteRsvp, updateRsvpModeration } from '@/lib/db';
-
-const rsvpModerationSchema = z.object({
-  showDedicationPublicly: z.boolean().optional(),
-  dedicationMessage: z
-    .string()
-    .max(500)
-    .nullable()
-    .optional()
-    .transform((v) => (v === undefined ? undefined : v ? v.trim() : null)),
-});
+import { deleteRsvp, updateRsvpAdmin } from '@/lib/db';
+import { adminRsvpPatchSchema } from '@/lib/validators';
 
 export async function PATCH(
   request: NextRequest,
@@ -32,8 +22,8 @@ export async function PATCH(
     }
     const { id } = await context.params;
     const body = await request.json();
-    const parsed = rsvpModerationSchema.parse(body);
-    const rsvp = await updateRsvpModeration(id, parsed);
+    const parsed = adminRsvpPatchSchema.parse(body);
+    const rsvp = await updateRsvpAdmin(id, parsed);
     return NextResponse.json({ rsvp });
   } catch (error) {
     return handleApiError(error);

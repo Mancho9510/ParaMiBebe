@@ -12,7 +12,6 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
-import type { GiftSuggestionLink } from '@/lib/gift-recommendations';
 import type {
   CommunalAllocationResult,
   DeliveryMethod,
@@ -33,7 +32,6 @@ interface SandPaintedGiftCardProps {
   overflowAllocations: CommunalAllocationResult[];
   overflowToEnvelope: number;
   selectedOverflowTarget: string;
-  suggestedLinks: GiftSuggestionLink[];
   onSelectGift: (giftId: string) => void;
   onChangeAmount: (amount: number) => void;
   onChangeDeliveryMethod: (method: DeliveryMethod) => void;
@@ -61,7 +59,7 @@ const DELIVERY_OPTIONS: { id: DeliveryMethod; label: string; hint: string }[] = 
   {
     id: 'buy_directly',
     label: 'Coordinar compra directa',
-    hint: 'Te encargas con referencia sugerida',
+    hint: 'Te encargas directamente de la compra',
   },
 ];
 
@@ -88,7 +86,6 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
   overflowAllocations,
   overflowToEnvelope,
   selectedOverflowTarget,
-  suggestedLinks,
   onSelectGift,
   onChangeAmount,
   onChangeDeliveryMethod,
@@ -388,48 +385,6 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
               </button>
             )}
           </div>
-
-          {/* Opciones recomendadas en el mercado con enlaces */}
-          {suggestedLinks.length > 0 && (
-            <div className="mt-4 pt-3 border-t border-sky-100/80 space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#6c8499]">
-                Mejores opciones sugeridas en el mercado:
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {suggestedLinks.map((item) => (
-                  <a
-                    key={item.url}
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={item.subtitle}
-                    className="px-3 py-1.5 rounded-xl bg-sky-50/85 hover:bg-sky-100 border border-sky-200/75 text-left transition-colors inline-flex items-start gap-2 max-w-full"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 text-[#5a9fd4] shrink-0 mt-0.5" />
-                    <span className="leading-tight">
-                      <span className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#23394d]">
-                        <span>{item.label}</span>
-                        {item.store && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                              item.store === 'MercadoLibre CO'
-                                ? 'bg-[#fbf5ea] text-[#8a5d22] border border-[#e9c68a]/80'
-                                : 'bg-white text-[#3d7fb4] border border-sky-200'
-                            }`}
-                          >
-                            {item.store}
-                          </span>
-                        )}
-                      </span>
-                      <span className="block text-[11px] text-[#4e677d]">
-                        {item.subtitle}
-                      </span>
-                    </span>
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
 

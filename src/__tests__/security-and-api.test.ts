@@ -19,7 +19,6 @@ import {
   updateRsvpModeration,
 } from '@/lib/db';
 import { groupInputSchema, rsvpSubmissionSchema } from '@/lib/validators';
-import { getGiftSuggestions } from '@/lib/gift-recommendations';
 import robots from '@/app/robots';
 import manifest from '@/app/manifest';
 import { GET as healthGet } from '@/app/api/health/route';
@@ -586,7 +585,7 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
     expect(lowerSql).toContain('to service_role');
   });
 
-  it('soporta cupos múltiples en consumibles, enlaces locales MercadoLibre CO y migración 004', async () => {
+  it('soporta cupos múltiples en consumibles, oculta links recomendados conservando los productos y valida migración 004', async () => {
     const milkBagsId = '11111111-1111-4111-8111-111111111117'; // maxUnits: 4
 
     for (let i = 1; i <= 4; i += 1) {
@@ -636,10 +635,22 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
     );
     expect(fifthRes.status).toBe(409);
 
-    // Enlaces curados incluyen Amazon y MercadoLibre CO
-    const pumpSuggestions = getGiftSuggestions('11111111-1111-4111-8111-111111111107', null);
-    expect(pumpSuggestions.some((s) => s.store === 'Amazon')).toBe(true);
-    expect(pumpSuggestions.some((s) => s.store === 'MercadoLibre CO')).toBe(true);
+    // Conserva los 17 productos pero oculta links recomendados en la API pública y UI
+    expect(midBootstrap.gifts).toHaveLength(17);
+    expect(midBootstrap.gifts.every((g) => g.referenceUrl === null)).toBe(true);
+
+    const cardSource = await fs.readFile(
+      path.resolve(process.cwd(), 'src/components/SandPaintedGiftCard.tsx'),
+      'utf8',
+    );
+    const wizardSource = await fs.readFile(
+      path.resolve(process.cwd(), 'src/components/RsvpWizard.tsx'),
+      'utf8',
+    );
+    expect(cardSource).not.toContain('Mejores opciones sugeridas');
+    expect(cardSource).not.toContain('gift-recommendations');
+    expect(wizardSource).not.toContain('Opciones sugeridas:');
+    expect(wizardSource).not.toContain('gift-recommendations');
 
     const mig004 = await fs.readFile(
       path.resolve(process.cwd(), 'supabase/migrations/004_gift_units_and_qr.sql'),

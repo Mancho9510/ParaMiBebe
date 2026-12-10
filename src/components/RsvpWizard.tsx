@@ -30,7 +30,6 @@ import {
   normalizePersonName,
 } from '@/lib/family-dedup';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
-import { getGiftSuggestions } from '@/lib/gift-recommendations';
 import type {
   CommunalAllocationResult,
   DeliveryMethod,
@@ -1739,7 +1738,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 Mesa de Regalos (100% opcional)
               </h2>
               <p className="text-sm text-[#4e677d] mt-1 leading-relaxed">
-                Tu presencia y tus oraciones son el mejor regalo. Si deseas sumarte a un detalle para Gabriel, elige aquí y mira nuestras opciones recomendadas del mercado:
+                Tu presencia y tus oraciones son el mejor regalo. Si deseas sumarte a un detalle para Gabriel, elige aquí el regalo que prefieras:
               </p>
             </div>
 
@@ -1870,7 +1869,6 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                           : 0
                       }
                       selectedOverflowTarget={overflowTarget}
-                      suggestedLinks={getGiftSuggestions(gift.id, gift.referenceUrl)}
                       onSelectGift={(id) => {
                         setErrorMsg(null);
                         setSelectedGiftId(id);
@@ -1884,7 +1882,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               </div>
             )}
 
-            {/* Regalos Individuales con opciones recomendadas del mercado y cupos múltiples */}
+            {/* Regalos Individuales con cupos múltiples */}
             {giftMode === 'individual' && (
               <div className="space-y-4">
                 <div className="flex flex-wrap gap-1.5">
@@ -1927,7 +1925,6 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {filteredIndividualGifts.map((gift) => {
                       const isSelected = selectedGiftId === gift.id;
-                      const suggestions = getGiftSuggestions(gift.id, gift.referenceUrl);
 
                       return (
                         <div
@@ -1979,46 +1976,6 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                                     className="h-full rounded-full bg-gradient-to-r from-[#85bbe6] to-[#5e9e88] transition-[width] duration-400"
                                     style={{ width: `${gift.progressPercent}%` }}
                                   />
-                                </div>
-                              </div>
-                            )}
-
-                            {suggestions.length > 0 && !gift.isReserved && (
-                              <div className="mt-3 pt-2.5 border-t border-sky-100/80 space-y-1.5">
-                                <p className="text-[10px] font-bold uppercase tracking-wide text-[#6c8499]">
-                                  Opciones sugeridas:
-                                </p>
-                                <div className="flex flex-col gap-1.5">
-                                  {suggestions.map((s) => (
-                                    <a
-                                      key={s.url}
-                                      href={s.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="px-2.5 py-1.5 rounded-xl bg-sky-50/80 hover:bg-sky-100 border border-sky-200/70 flex items-start gap-1.5 text-left transition-colors"
-                                    >
-                                      <ExternalLink className="w-3.5 h-3.5 text-[#5a9fd4] shrink-0 mt-0.5" />
-                                      <span className="leading-tight">
-                                        <span className="flex flex-wrap items-center gap-1 text-[11px] font-bold text-[#23394d]">
-                                          <span>{s.label}</span>
-                                          {s.store && (
-                                            <span
-                                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
-                                                s.store === 'MercadoLibre CO'
-                                                  ? 'bg-[#fbf5ea] text-[#8a5d22] border border-[#e9c68a]/80'
-                                                  : 'bg-white text-[#3d7fb4] border border-sky-200'
-                                              }`}
-                                            >
-                                              {s.store}
-                                            </span>
-                                          )}
-                                        </span>
-                                        <span className="block text-[10px] text-[#4e677d]">
-                                          {s.subtitle}
-                                        </span>
-                                      </span>
-                                    </a>
-                                  ))}
                                 </div>
                               </div>
                             )}

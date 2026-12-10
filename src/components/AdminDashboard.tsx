@@ -97,7 +97,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [giftTargetAmount, setGiftTargetAmount] = useState('500000');
   const [giftMaxUnits, setGiftMaxUnits] = useState('1');
   const [giftImageUrl, setGiftImageUrl] = useState('/illustrations/gift-stroller.png');
-  const [giftReferenceUrl, setGiftReferenceUrl] = useState('');
   const [giftSortOrder, setGiftSortOrder] = useState('1');
 
   // Formulario de grupo (crear / editar)
@@ -421,7 +420,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGiftTargetAmount('500000');
     setGiftMaxUnits('1');
     setGiftImageUrl('/illustrations/gift-stroller.png');
-    setGiftReferenceUrl('');
     setGiftSortOrder(String((data?.gifts.length ?? 0) + 1));
   };
 
@@ -433,7 +431,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGiftTargetAmount(String(gift.targetAmount));
     setGiftMaxUnits(String(Math.max(1, gift.maxUnits ?? 1)));
     setGiftImageUrl(gift.imageUrl);
-    setGiftReferenceUrl(gift.referenceUrl || '');
     setGiftSortOrder(String(gift.sortOrder));
   };
 
@@ -449,7 +446,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           ? Math.max(1, Math.min(50, parseInt(giftMaxUnits, 10) || 1))
           : 1,
       imageUrl: giftImageUrl,
-      referenceUrl: giftReferenceUrl.trim() || null,
       sortOrder: Math.max(0, parseInt(giftSortOrder, 10) || 0),
       isActive: true,
     };
@@ -1369,19 +1365,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#23394d] mb-1">
-                    Link de referencia Amazon / tienda (opcional)
-                  </label>
-                  <input
-                    type="url"
-                    value={giftReferenceUrl}
-                    onChange={(e) => setGiftReferenceUrl(e.target.value)}
-                    placeholder="https://www.amazon.com/..."
-                    className="cloud-input"
-                  />
                 </div>
 
                 <div>

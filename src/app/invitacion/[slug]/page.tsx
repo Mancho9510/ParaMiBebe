@@ -12,10 +12,11 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const bootstrap = await getBootstrapData(slug);
+  const versionParam = encodeURIComponent(bootstrap.settings.updatedAt || '1');
 
   const ogImageUrl = bootstrap.group
-    ? `/api/og/invitacion?grupo=${encodeURIComponent(bootstrap.group.slug)}`
-    : '/api/og/invitacion';
+    ? `/api/og/invitacion?grupo=${encodeURIComponent(bootstrap.group.slug)}&v=${versionParam}`
+    : `/api/og/invitacion?v=${versionParam}`;
 
   const title = bootstrap.group
     ? `Invitación para ${bootstrap.group.groupName} — ${bootstrap.settings.babyName}`
@@ -45,6 +46,7 @@ export async function generateMetadata({
       images: [
         {
           url: ogImageUrl,
+          secureUrl: ogImageUrl,
           width: 1200,
           height: 630,
           type: 'image/png',

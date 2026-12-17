@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
+import type { ThemeVariant } from '@/lib/types';
 
 interface DustParticle {
   x: number;
@@ -15,7 +16,7 @@ interface DustParticle {
   glow: boolean;
 }
 
-const STARDUST_COLORS = [
+const BOY_STARDUST_COLORS = [
   '#d8a35d',
   '#e9c68a',
   '#f4d99b',
@@ -24,10 +25,29 @@ const STARDUST_COLORS = [
   '#ffffff',
 ];
 
+const GIRL_STARDUST_COLORS = [
+  '#d8a35d',
+  '#efd09b',
+  '#f4b8d2',
+  '#d96b98',
+  '#f1a9c7',
+  '#ffffff',
+];
+
 const MAX_PARTICLES = 160;
 
-export const StardustTrail: React.FC = () => {
+export const StardustTrail: React.FC<{ themeVariant?: ThemeVariant }> = ({
+  themeVariant = 'boy',
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const paletteRef = useRef<string[]>(
+    themeVariant === 'girl' ? GIRL_STARDUST_COLORS : BOY_STARDUST_COLORS,
+  );
+
+  useEffect(() => {
+    paletteRef.current =
+      themeVariant === 'girl' ? GIRL_STARDUST_COLORS : BOY_STARDUST_COLORS;
+  }, [themeVariant]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -76,7 +96,8 @@ export const StardustTrail: React.FC = () => {
       if (particles.length >= MAX_PARTICLES) {
         particles.shift();
       }
-      const color = STARDUST_COLORS[Math.floor(Math.random() * STARDUST_COLORS.length)];
+      const palette = paletteRef.current;
+      const color = palette[Math.floor(Math.random() * palette.length)];
       particles.push({
         x: x + (Math.random() - 0.5) * spreadX,
         y: y + (Math.random() - 0.5) * (isTouch ? 10 : 8),

@@ -12,15 +12,22 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
+import { resolveThemedImageUrl } from '@/lib/theme-assets';
 import type {
   CommunalAllocationResult,
   DeliveryMethod,
   PublicGift,
+  PublicGroupGiftContributor,
+  ThemeVariant,
 } from '@/lib/types';
 import { ToyBottleIcon, ToyStackingRingsIcon } from './BabyToyIcons';
 
 interface SandPaintedGiftCardProps {
   gift: PublicGift;
+  themeVariant?: ThemeVariant;
+  babyName?: string;
+  parentsNames?: string;
+  groupContributors?: PublicGroupGiftContributor[];
   isSelected: boolean;
   contributionAmount: number;
   deliveryMethod: DeliveryMethod;
@@ -75,6 +82,10 @@ interface SandGrain {
 
 export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
   gift,
+  themeVariant = 'boy',
+  babyName = 'nuestro bebé',
+  parentsNames = 'los papás',
+  groupContributors = [],
   isSelected,
   contributionAmount,
   deliveryMethod,
@@ -124,7 +135,10 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
 
     let rafId = 0;
     const grainCount = isSelected ? 26 : 11;
-    const colors = ['#d8a35d', '#e9c68a', '#74b3e3', '#5a9fd4'];
+    const colors =
+      themeVariant === 'girl'
+        ? ['#d8a35d', '#efd09b', '#f1a9c7', '#d96b98']
+        : ['#d8a35d', '#e9c68a', '#74b3e3', '#5a9fd4'];
 
     const createGrain = (startRandomY: boolean): SandGrain => ({
       x: 16 + Math.random() * (canvas.width - 32),
@@ -166,7 +180,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
 
     rafId = window.requestAnimationFrame(render);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isSelected, isFull, previewPercent]);
+  }, [isSelected, isFull, previewPercent, themeVariant]);
 
   const handleCopyNequi = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -187,9 +201,11 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
         ? 'Un familiar o amigo ya aportó su granito de arena ✨ ¿Te gustaría ayudar también?'
         : 'Varios familiares y amigos ya sumaron su granito de arena ✨ ¿Te gustaría ayudar también?';
 
+  const themedImageUrl = resolveThemedImageUrl(gift.imageUrl, themeVariant);
+
   const silhouetteMaskStyle: React.CSSProperties = {
-    WebkitMaskImage: `url(${gift.imageUrl})`,
-    maskImage: `url(${gift.imageUrl})`,
+    WebkitMaskImage: `url(${themedImageUrl})`,
+    maskImage: `url(${themedImageUrl})`,
     WebkitMaskSize: 'contain',
     maskSize: 'contain',
     WebkitMaskRepeat: 'no-repeat',
@@ -228,7 +244,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
         >
           {/* Capa base: silueta transparente en boceto suave sin pintar */}
           <img
-            src={gift.imageUrl}
+            src={themedImageUrl}
             alt={gift.title}
             loading="lazy"
             decoding="async"
@@ -243,7 +259,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
             }}
           >
             <img
-              src={gift.imageUrl}
+              src={themedImageUrl}
               alt=""
               aria-hidden="true"
               loading="lazy"
@@ -353,6 +369,22 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
             )}
             <span>{communalMessage}</span>
           </p>
+
+          {groupContributors.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-[#4e677d]">
+                En tu grupo:
+              </span>
+              {groupContributors.map((c, idx) => (
+                <span
+                  key={`${c.firstName}-${idx}`}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-[11px] font-bold text-[#23394d] tabular-nums"
+                >
+                  {c.firstName}: {formatCop(c.amount)}
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="mt-3.5 flex flex-wrap items-center gap-2">
             {isFull ? (
@@ -477,7 +509,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
                     </option>
                   ))}
                   <option value="envelope">
-                    Lluvia de Sobres para Gabriel Eduardo
+                    Lluvia de Sobres para {babyName}
                   </option>
                 </select>
               </div>
@@ -572,7 +604,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
                     <a
                       href={buildWhatsappUrl(
                         whatsappContact,
-                        `Hola Germán y Diana, adjunto mi comprobante de aporte para "${gift.title}" en el Baby Shower de Gabriel Eduardo.`,
+                        `Hola ${parentsNames}, adjunto mi comprobante de aporte para "${gift.title}" en el Baby Shower de ${babyName}.`,
                       )}
                       target="_blank"
                       rel="noopener noreferrer"

@@ -1,0 +1,896 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ClipboardCopy,
+  Download,
+  Eye,
+  FlaskConical,
+  MessageCircle,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { detectInviteeDuplicates } from '@/lib/family-dedup';
+import {
+  buildCardDownloadUrl,
+  buildPersonalizedInvitationMessage,
+  copyCardImageAndOpenWhatsapp,
+} from '@/lib/message-dispatcher';
+import type {
+  EventSettings,
+  FamilySide,
+  InvitationGroup,
+  InviteeRecord,
+  InviteStatus,
+  PrivateRsvp,
+} from '@/lib/types';
+
+interface AdminInviteesTabProps {
+  invitees: InviteeRecord[];
+  groups: InvitationGroup[];
+  rsvps: PrivateRsvp[];
+  settings: EventSettings;
+  origin: string;
+  onRefresh: () => Promise<void>;
+  onNotice: (text: string) => void;
+  onError: (text: string) => void;
+}
+
+const SIDE_LABELS: Record<FamilySide, string> = {
+  dad: 'Papá',
+  mom: 'Mamá',
+  both: 'Ambos',
+  unspecified: 'Sin asignar',
+};
+
+const STATUS_LABELS: Record<InviteStatus, { label: string; badgeClass: string }> = {
+  draft: {
+    label: 'Pendiente',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+  },
+  tested: {
+    label: 'Probado',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  sent: {
+    label: 'Enviado',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  },
+};
+
+export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
+  invitees,
+  groups,
+  rsvps,
+  settings,
+  origin,
+  onRefresh,
+  onNotice,
+  onError,
+}) => {
+  const [sideFilter, setSideFilter] = useState<'all' | FamilySide>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | InviteStatus>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Carga rápida individual
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('+57');
+  const [familySide, setFamilySide] = useState<FamilySide>('dad');
+  const [groupId, setGroupId] = useState<string>('');
+  const [notes, setNotes] = useState('');
+  const [savingOne, setSavingOne] = useState(false);
+
+  // Pegado masivo
+  const [showBulkBox, setShowBulkBox] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const [bulkSide, setBulkSide] = useState<FamilySide>('dad');
+  const [bulkGroupId, setBulkGroupId] = useState<string>('');
+  const [savingBulk, setSavingBulk] = useState(false);
+
+  // Modo Prueba antes de enviar por lotes
+  const [testPhone, setTestPhone] = useState(settings.whatsappContact || '573503443140');
+  const [testSampleId, setTestSampleId] = useState<string>('');
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
+
+  const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+
+  const duplicates = useMemo(
+    () => detectInviteeDuplicates(invitees, rsvps),
+    [invitees, rsvps],
+  );
+
+  const filteredInvitees = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return invitees.filter((inv) => {
+      if (sideFilter !== 'all' && inv.familySide !== sideFilter) return false;
+      if (statusFilter !== 'all' && inv.inviteStatus !== statusFilter) return false;
+      if (q) {
+        const gName = inv.groupId ? groupMap.get(inv.groupId)?.groupName ?? '' : '';
+        const matches =
+          inv.fullName.toLowerCase().includes(q) ||
+          inv.phone.toLowerCase().includes(q) ||
+          gName.toLowerCase().includes(q);
+        if (!matches) return false;
+      }
+      return true;
+    });
+  }, [invitees, sideFilter, statusFilter, searchQuery, groupMap]);
+
+  const stats = useMemo(() => {
+    const total = invitees.length;
+    const sent = invitees.filter((i) => i.inviteStatus === 'sent').length;
+    const tested = invitees.filter((i) => i.inviteStatus === 'tested').length;
+    const draft = total - sent - tested;
+    return { total, sent, tested, draft };
+  }, [invitees]);
+
+  const sampleInvitee = useMemo(
+    () => invitees.find((i) => i.id === testSampleId) ?? invitees[0] ?? null,
+    [invitees, testSampleId],
+  );
+
+  const resolveInviteLink = (invGroup: InvitationGroup | undefined | null) => {
+    if (!origin) return '';
+    return invGroup
+      ? `${origin}/invitacion/${encodeURIComponent(invGroup.slug)}`
+      : origin;
+  };
+
+  const handleAddSingle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingOne) return;
+    setSavingOne(true);
+    try {
+      const res = await fetch('/api/admin/invitees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          familySide,
+          groupId: groupId || null,
+          notes: notes.trim() || null,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onError(json.error || 'No se pudo agregar el invitado.');
+        return;
+      }
+      setFullName('');
+      setPhone('+57');
+      setNotes('');
+      onNotice('Invitado agregado a la lista unificada.');
+      await onRefresh();
+    } catch {
+      onError('Error de conexión al agregar invitado.');
+    } finally {
+      setSavingOne(false);
+    }
+  };
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingBulk) return;
+    setSavingBulk(true);
+    try {
+      const res = await fetch('/api/admin/invitees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'bulk',
+          rawText: bulkText,
+          defaultFamilySide: bulkSide,
+          defaultGroupId: bulkGroupId || null,
+          defaultCountryCode: '57',
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        created?: InviteeRecord[];
+        skippedCount?: number;
+      };
+      if (!res.ok) {
+        onError(json.error || 'No se pudo importar la lista.');
+        return;
+      }
+      const count = json.created?.length ?? 0;
+      const skipped = json.skippedCount ?? 0;
+      setBulkText('');
+      setShowBulkBox(false);
+      onNotice(
+        `Importados ${count} invitado(s)${skipped > 0 ? ` (${skipped} línea(s) omitida(s) por formato)` : ''}.`,
+      );
+      await onRefresh();
+    } catch {
+      onError('Error de conexión al importar la lista.');
+    } finally {
+      setSavingBulk(false);
+    }
+  };
+
+  const handlePatchInvitee = async (
+    id: string,
+    patch: Partial<{
+      familySide: FamilySide;
+      groupId: string | null;
+      inviteStatus: InviteStatus;
+      dismissedDuplicateOf: string | null;
+    }>,
+  ) => {
+    try {
+      const res = await fetch(`/api/admin/invitees/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onError(json.error || 'No se pudo actualizar el invitado.');
+        return;
+      }
+      await onRefresh();
+    } catch {
+      onError('Error al actualizar invitado.');
+    }
+  };
+
+  const handleDeleteInvitee = async (id: string, name: string) => {
+    if (!window.confirm(`¿Eliminar a "${name}" de la lista de envíos?`)) return;
+    try {
+      const res = await fetch(`/api/admin/invitees/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        onError('No se pudo eliminar el invitado.');
+        return;
+      }
+      onNotice(`"${name}" eliminado de la lista.`);
+      await onRefresh();
+    } catch {
+      onError('Error al eliminar invitado.');
+    }
+  };
+
+  const handleDispatchSingle = async (
+    inv: InviteeRecord,
+    options?: { overridePhone?: string; markStatus?: InviteStatus },
+  ) => {
+    const invGroup = inv.groupId ? groupMap.get(inv.groupId) ?? null : null;
+    const inviteUrl = resolveInviteLink(invGroup);
+    const cardUrl = buildCardDownloadUrl({
+      origin: origin || window.location.origin,
+      groupSlug: invGroup?.slug ?? null,
+      guestName: inv.fullName,
+      version: settings.updatedAt,
+    });
+    const message = buildPersonalizedInvitationMessage({
+      inviteeName: inv.fullName,
+      group: invGroup,
+      settings,
+      inviteUrl,
+    });
+
+    setSendingId(inv.id);
+    try {
+      const result = await copyCardImageAndOpenWhatsapp({
+        cardUrl,
+        phone: options?.overridePhone || inv.phone,
+        message,
+        fileName: `invitacion-${inv.fullName.toLowerCase().replace(/\s+/g, '-')}.png`,
+      });
+
+      await handlePatchInvitee(inv.id, {
+        inviteStatus: options?.markStatus ?? 'sent',
+      });
+
+      if (result.copiedToClipboard) {
+        onNotice(
+          `Tarjeta de ${inv.fullName} copiada al portapapeles y WhatsApp abierto. Solo presiona Ctrl+V en el chat para adjuntar la imagen.`,
+        );
+      } else if (result.downloadedFallback) {
+        onNotice(
+          `Tarjeta de ${inv.fullName} descargada como PNG y WhatsApp abierto. Adjúntala en el chat.`,
+        );
+      } else {
+        onNotice(`WhatsApp abierto para ${inv.fullName}.`);
+      }
+    } finally {
+      setSendingId(null);
+    }
+  };
+
+  const handleOpenNextPendingInBatch = async () => {
+    const nextPending = filteredInvitees.find((i) => i.inviteStatus !== 'sent');
+    if (!nextPending) {
+      onNotice('Todos los invitados filtrados ya aparecen como enviados.');
+      return;
+    }
+    setBatchRunning(true);
+    try {
+      await handleDispatchSingle(nextPending, { markStatus: 'sent' });
+    } finally {
+      setBatchRunning(false);
+    }
+  };
+
+  const testGroup = sampleInvitee?.groupId ? groupMap.get(sampleInvitee.groupId) ?? null : null;
+  const testCardPreviewUrl = origin
+    ? buildCardDownloadUrl({
+        origin,
+        groupSlug: testGroup?.slug ?? null,
+        guestName: sampleInvitee?.fullName || 'Invitado de Prueba',
+        version: settings.updatedAt,
+      })
+    : '';
+
+  return (
+    <div className="space-y-6">
+      {/* Resumen de envíos */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="watercolor-card p-4">
+          <p className="text-xs font-semibold text-[#6c8499]">Lista total (Papá + Mamá)</p>
+          <p className="font-storybook text-3xl font-bold text-[#23394d] tabular-nums mt-0.5">
+            {stats.total}
+          </p>
+        </div>
+        <div className="watercolor-card p-4">
+          <p className="text-xs font-semibold text-[#6c8499]">Pendientes por enviar</p>
+          <p className="font-storybook text-3xl font-bold text-[#3d7fb4] tabular-nums mt-0.5">
+            {stats.draft}
+          </p>
+        </div>
+        <div className="watercolor-card p-4">
+          <p className="text-xs font-semibold text-[#6c8499]">Probados</p>
+          <p className="font-storybook text-3xl font-bold text-[#b87f35] tabular-nums mt-0.5">
+            {stats.tested}
+          </p>
+        </div>
+        <div className="watercolor-card p-4">
+          <p className="text-xs font-semibold text-[#6c8499]">Enviados</p>
+          <p className="font-storybook text-3xl font-bold text-[#5e9e88] tabular-nums mt-0.5">
+            {stats.sent}
+          </p>
+        </div>
+      </div>
+
+      {/* Alertas de duplicados entre lista de Papá, lista de Mamá y RSVPs */}
+      {duplicates.length > 0 && (
+        <div className="watercolor-card p-5 border-amber-300 bg-amber-50/75 space-y-3">
+          <div className="flex items-center gap-2 text-amber-950">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <h3 className="font-storybook text-xl font-bold">
+                Posibles invitados repetidos ({duplicates.length})
+              </h3>
+              <p className="text-xs text-amber-900">
+                Detectamos teléfonos repetidos o nombres muy similares (por ejemplo, si ambos agregaron al mismo familiar).
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {duplicates.map((dup) => {
+              const invB = dup.inviteeIdB
+                ? invitees.find((i) => i.id === dup.inviteeIdB)
+                : null;
+              const targetIdToDismiss = dup.inviteeIdB || dup.rsvpId;
+              return (
+                <div
+                  key={dup.id}
+                  className="p-3 rounded-xl bg-white/95 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#23394d]"
+                >
+                  <span className="font-semibold">{dup.message}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {invB && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteInvitee(invB.id, invB.fullName)}
+                        className="px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer"
+                      >
+                        Eliminar a {invB.fullName.split(' ')[0]}
+                      </button>
+                    )}
+                    {targetIdToDismiss && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePatchInvitee(dup.inviteeIdA, {
+                            dismissedDuplicateOf: targetIdToDismiss,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-[#3d7fb4] font-bold hover:bg-sky-100 cursor-pointer"
+                      >
+                        Son personas distintas
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Carga rápida inline + Pegado masivo */}
+      <div className="watercolor-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-storybook text-2xl font-bold text-[#23394d] flex items-center gap-2">
+              <UserPlus className="w-5 h-5 text-[#5a9fd4]" />
+              <span>Agregar invitado rápido</span>
+            </h2>
+            <p className="text-xs text-[#4e677d]">
+              Añade contactos uno por uno o pega tu lista completa de Excel / WhatsApp.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowBulkBox((v) => !v)}
+            className="btn-cloud-secondary !min-h-[40px] text-xs"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#5a9fd4]" />
+            <span>{showBulkBox ? 'Ocultar pegado masivo' : 'Pegar lista masiva'}</span>
+          </button>
+        </div>
+
+        <form onSubmit={handleAddSingle} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+          <input
+            type="text"
+            required
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Nombre completo *"
+            className="cloud-input text-sm sm:col-span-2"
+          />
+          <input
+            type="tel"
+            required
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="+573001234567 *"
+            className="cloud-input text-sm tabular-nums"
+          />
+          <select
+            value={familySide}
+            onChange={(e) => setFamilySide(e.target.value as FamilySide)}
+            className="cloud-input text-sm"
+          >
+            <option value="dad">Lado: Papá</option>
+            <option value="mom">Lado: Mamá</option>
+            <option value="both">Lado: Ambos</option>
+            <option value="unspecified">Lado: Sin asignar</option>
+          </select>
+          <select
+            value={groupId}
+            onChange={(e) => setGroupId(e.target.value)}
+            className="cloud-input text-sm"
+          >
+            <option value="">Enlace general (/)</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.groupName}
+              </option>
+            ))}
+          </select>
+
+          <div className="sm:col-span-4">
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Nota opcional (ej: Compañero Hockey Ravens)"
+              className="cloud-input text-xs !min-h-[42px]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingOne}
+            className="btn-cloud-primary !min-h-[42px] text-xs sm:text-sm"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{savingOne ? 'Agregando...' : 'Agregar'}</span>
+          </button>
+        </form>
+
+        {showBulkBox && (
+          <form
+            onSubmit={handleBulkImport}
+            className="p-4 rounded-2xl bg-sky-50/75 border border-sky-200 space-y-3"
+          >
+            <p className="text-xs font-bold text-[#23394d]">
+              Pega una persona por línea en formato: <code className="bg-white px-1.5 py-0.5 rounded">Nombre Completo, 3001234567</code>
+            </p>
+            <textarea
+              rows={5}
+              required
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={'Carlos Gómez, 3001112233\nAna María Torres, +573104445566\nEquipo Ravens - Andrés, 3157778899'}
+              className="cloud-input text-xs font-mono"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <select
+                value={bulkSide}
+                onChange={(e) => setBulkSide(e.target.value as FamilySide)}
+                className="cloud-input text-xs !min-h-[42px]"
+              >
+                <option value="dad">Etiquetar lote: Papá</option>
+                <option value="mom">Etiquetar lote: Mamá</option>
+                <option value="both">Etiquetar lote: Ambos</option>
+                <option value="unspecified">Sin etiqueta de lado</option>
+              </select>
+              <select
+                value={bulkGroupId}
+                onChange={(e) => setBulkGroupId(e.target.value)}
+                className="cloud-input text-xs !min-h-[42px]"
+              >
+                <option value="">Asignar grupo: Enlace general</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.groupName}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                disabled={savingBulk}
+                className="btn-cloud-primary !min-h-[42px] text-xs"
+              >
+                {savingBulk ? 'Importando...' : 'Importar lista'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Modo Prueba antes del envío masivo */}
+      <div className="watercolor-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-storybook text-2xl font-bold text-[#23394d] flex items-center gap-2">
+              <FlaskConical className="w-5 h-5 text-[#d8a35d]" />
+              <span>Modo Prueba (Valida la imagen antes de enviar)</span>
+            </h3>
+            <p className="text-xs text-[#4e677d]">
+              Verifica aquí que la tarjeta vertical (1080×1350) se vea completa, sin puntos suspensivos, con QR y con el nombre personalizado.
+            </p>
+          </div>
+          {stats.draft + stats.tested > 0 && (
+            <button
+              type="button"
+              disabled={batchRunning}
+              onClick={handleOpenNextPendingInBatch}
+              className="btn-cloud-primary !min-h-[42px] text-xs sm:text-sm"
+            >
+              <Send className="w-4 h-4" />
+              <span>
+                {batchRunning
+                  ? 'Preparando...'
+                  : `Enviar siguiente pendiente (${stats.draft + stats.tested})`}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 items-start">
+          <div className="lg:col-span-3 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-bold text-[#23394d] mb-1">
+                  Tu número de WhatsApp para prueba
+                </label>
+                <input
+                  type="tel"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  placeholder="573503443140"
+                  className="cloud-input text-xs !min-h-[42px] tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#23394d] mb-1">
+                  Invitado de muestra
+                </label>
+                <select
+                  value={sampleInvitee?.id || ''}
+                  onChange={(e) => setTestSampleId(e.target.value)}
+                  className="cloud-input text-xs !min-h-[42px]"
+                >
+                  {invitees.length === 0 ? (
+                    <option value="">Agrega un invitado primero</option>
+                  ) : (
+                    invitees.map((inv) => (
+                      <option key={inv.id} value={inv.id}>
+                        {inv.fullName} ({SIDE_LABELS[inv.familySide]})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </div>
+
+            {sampleInvitee && (
+              <div className="p-3.5 rounded-2xl bg-sky-50/75 border border-sky-200 space-y-2.5">
+                <p className="text-xs font-bold text-[#23394d]">
+                  Prueba para: <span className="text-[#3d7fb4]">{sampleInvitee.fullName}</span>
+                </p>
+                <p className="text-[11px] text-[#4e677d]">
+                  Al pulsar el botón, copiamos la tarjeta PNG al portapapeles y abrimos tu WhatsApp de prueba con el texto personalizado. En WhatsApp solo pega (<kbd className="px-1 bg-white rounded border">Ctrl+V</kbd>) y envía.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={!testPhone.trim() || sendingId === sampleInvitee.id}
+                    onClick={() =>
+                      handleDispatchSingle(sampleInvitee, {
+                        overridePhone: testPhone.trim(),
+                        markStatus: 'tested',
+                      })
+                    }
+                    className="btn-cloud-primary !min-h-[40px] text-xs"
+                  >
+                    <ClipboardCopy className="w-3.5 h-3.5" />
+                    <span>Probar: Copiar tarjeta + Abrir mi WhatsApp</span>
+                  </button>
+                  {testCardPreviewUrl && (
+                    <a
+                      href={`${testCardPreviewUrl}&download=1`}
+                      className="btn-cloud-secondary !min-h-[40px] text-xs"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                      <span>Descargar tarjeta de prueba</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-2 flex flex-col items-center">
+            {testCardPreviewUrl ? (
+              <div className="w-full max-w-[230px] rounded-2xl overflow-hidden border border-sky-200 shadow-md bg-white">
+                <img
+                  src={testCardPreviewUrl}
+                  alt="Vista previa tarjeta personalizada 1080x1350"
+                  className="w-full h-auto block"
+                />
+              </div>
+            ) : (
+              <div className="w-full h-48 rounded-2xl border border-dashed border-sky-200 flex items-center justify-center text-xs text-[#6c8499] text-center p-4">
+                Vista previa de tarjeta 1080×1350
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Lista Unificada ("Todos") + Filtros opcionales + Acciones por fila */}
+      <div className="watercolor-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h3 className="font-storybook text-2xl font-bold text-[#23394d] flex items-center gap-2">
+            <Users className="w-5 h-5 text-[#5a9fd4]" />
+            <span>Lista unificada de invitados ({filteredInvitees.length})</span>
+          </h3>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 text-[#6c8499] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar nombre, teléfono..."
+              className="cloud-input !min-h-[40px] !pl-9 text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'all', label: 'Todos (Papá y Mamá)' },
+              { id: 'dad', label: 'Solo Papá' },
+              { id: 'mom', label: 'Solo Mamá' },
+              { id: 'both', label: 'Ambos' },
+              { id: 'unspecified', label: 'Sin asignar' },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setSideFilter(f.id)}
+              className={`min-h-[34px] px-3 rounded-full text-xs font-bold border cursor-pointer ${
+                sideFilter === f.id
+                  ? 'bg-[#23394d] text-white border-[#23394d]'
+                  : 'bg-white text-[#4e677d] border-sky-200'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+
+          <span className="mx-1 text-sky-200">|</span>
+
+          {(
+            [
+              { id: 'all', label: 'Todos estados' },
+              { id: 'draft', label: 'Pendientes' },
+              { id: 'tested', label: 'Probados' },
+              { id: 'sent', label: 'Enviados' },
+            ] as const
+          ).map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setStatusFilter(s.id)}
+              className={`min-h-[34px] px-3 rounded-full text-xs font-bold border cursor-pointer ${
+                statusFilter === s.id
+                  ? 'bg-[#5a9fd4] text-white border-[#5a9fd4]'
+                  : 'bg-white text-[#4e677d] border-sky-200'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        {filteredInvitees.length === 0 ? (
+          <p className="text-sm text-[#6c8499] py-4 text-center">
+            No hay invitados en esta vista todavía. Agrega personas arriba para armar tu cola de envíos.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredInvitees.map((inv) => {
+              const invGroup = inv.groupId ? groupMap.get(inv.groupId) ?? null : null;
+              const statusMeta = STATUS_LABELS[inv.inviteStatus];
+              const cardUrl = origin
+                ? buildCardDownloadUrl({
+                    origin,
+                    groupSlug: invGroup?.slug ?? null,
+                    guestName: inv.fullName,
+                    version: settings.updatedAt,
+                  })
+                : '';
+
+              return (
+                <div
+                  key={inv.id}
+                  className="p-3.5 rounded-2xl bg-white/95 border border-sky-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-[#23394d]">
+                        {inv.fullName}
+                      </span>
+                      <span className="text-xs text-[#4e677d] tabular-nums">
+                        {inv.phone}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
+                        {SIDE_LABELS[inv.familySide]}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusMeta.badgeClass}`}
+                      >
+                        {statusMeta.label}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#4e677d]">
+                      <select
+                        value={inv.groupId ?? ''}
+                        onChange={(e) =>
+                          handlePatchInvitee(inv.id, {
+                            groupId: e.target.value || null,
+                          })
+                        }
+                        className="px-2 py-1 rounded-lg border border-sky-200 bg-white text-xs font-semibold text-[#23394d]"
+                      >
+                        <option value="">Enlace general (/)</option>
+                        {groups.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            Grupo: {g.groupName}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={inv.familySide}
+                        onChange={(e) =>
+                          handlePatchInvitee(inv.id, {
+                            familySide: e.target.value as FamilySide,
+                          })
+                        }
+                        className="px-2 py-1 rounded-lg border border-sky-200 bg-white text-xs font-semibold text-[#23394d]"
+                      >
+                        <option value="dad">Papá</option>
+                        <option value="mom">Mamá</option>
+                        <option value="both">Ambos</option>
+                        <option value="unspecified">Sin asignar</option>
+                      </select>
+
+                      {inv.notes && <span className="italic">· {inv.notes}</span>}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={sendingId === inv.id}
+                      onClick={() => handleDispatchSingle(inv, { markStatus: 'sent' })}
+                      className="btn-cloud-primary !min-h-[38px] text-xs !px-3.5"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>
+                        {sendingId === inv.id
+                          ? 'Copiando...'
+                          : 'Copiar tarjeta + WhatsApp'}
+                      </span>
+                    </button>
+
+                    {cardUrl && (
+                      <>
+                        <a
+                          href={cardUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-cloud-secondary !min-h-[38px] text-xs !px-2.5"
+                          title="Ver tarjeta 1080x1350"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                        </a>
+                        <a
+                          href={`${cardUrl}&download=1`}
+                          className="btn-cloud-secondary !min-h-[38px] text-xs !px-2.5"
+                          title="Descargar PNG"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                        </a>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePatchInvitee(inv.id, {
+                          inviteStatus: inv.inviteStatus === 'sent' ? 'draft' : 'sent',
+                        })
+                      }
+                      className="btn-cloud-secondary !min-h-[38px] text-xs !px-2.5"
+                      title={
+                        inv.inviteStatus === 'sent'
+                          ? 'Marcar como pendiente'
+                          : 'Marcar como enviado'
+                      }
+                    >
+                      {inv.inviteStatus === 'sent' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#5e9e88]" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5 text-[#6c8499]" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteInvitee(inv.id, inv.fullName)}
+                      className="btn-cloud-secondary !min-h-[38px] text-xs !px-2.5 text-rose-600 border-rose-200 hover:bg-rose-50"
+                      title="Eliminar"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

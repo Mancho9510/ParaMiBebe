@@ -211,6 +211,10 @@ export const settingsPatchSchema = z.object({
   llaveBreB: z.string().max(60).transform(cleanText).optional(),
   whatsappContact: z.string().transform(normalizePhone).refine((v) => /^\d{7,15}$/.test(v)).optional(),
   communalShortfallNote: z.string().max(300).transform(cleanText).optional(),
+  themeVariant: z.enum(['boy', 'girl']).optional(),
+  balloonStyle: z.enum(['watercolor_bubble', 'foil_3d']).optional(),
+  fontPreset: z.enum(['fredoka', 'baloo2']).optional(),
+  giftGratitudeNote: z.string().max(420).transform(cleanText).optional(),
 });
 
 export const groupMemberSchema = z.object({
@@ -235,6 +239,10 @@ export const groupInputSchema = z.object({
   groupName: z.string().transform(cleanText).refine((v) => v.length >= 2 && v.length <= 100),
   customMessage: z.string().transform(cleanText).refine((v) => v.length >= 5 && v.length <= 300),
   reservedSeats: z.number().int().min(1).max(20).optional().default(2),
+  isOpenGroup: z.boolean().optional().default(false),
+  maxSeatsPerRsvp: z.number().int().min(1).max(20).optional().default(2),
+  showGroupAttendees: z.boolean().optional().default(false),
+  showGroupGiftActivity: z.boolean().optional().default(false),
   members: z.array(groupMemberSchema).max(20).optional().default([]),
 });
 
@@ -250,6 +258,10 @@ export const groupPatchSchema = z.object({
     .refine((v) => v.length >= 5 && v.length <= 300)
     .optional(),
   reservedSeats: z.number().int().min(1).max(20).optional(),
+  isOpenGroup: z.boolean().optional(),
+  maxSeatsPerRsvp: z.number().int().min(1).max(20).optional(),
+  showGroupAttendees: z.boolean().optional(),
+  showGroupGiftActivity: z.boolean().optional(),
   members: z.array(groupMemberSchema).max(20).optional(),
 });
 
@@ -280,6 +292,140 @@ export const adminRsvpPatchSchema = z.object({
   confirmedMemberIds: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
 });
 
+export const inviteeInputSchema = z.object({
+  fullName: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 100, {
+      message: 'El nombre debe tener entre 2 y 100 caracteres.',
+    }),
+  phone: z
+    .string()
+    .transform(normalizePhone)
+    .refine((v) => /^\+?\d{7,15}$/.test(v), {
+      message: 'Ingresa un teléfono válido con indicativo (7 a 15 dígitos).',
+    }),
+  familySide: z.enum(['dad', 'mom', 'both', 'unspecified']).optional().default('unspecified'),
+  groupId: z.string().uuid().nullable().optional().default(null),
+  assignedSeats: z.number().int().min(1).max(20).nullable().optional().default(null),
+  notes: z
+    .string()
+    .max(240)
+    .nullable()
+    .optional()
+    .transform((v) => (v ? cleanText(v) : null)),
+});
+
+export const inviteePatchSchema = z.object({
+  fullName: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 100)
+    .optional(),
+  phone: z
+    .string()
+    .transform(normalizePhone)
+    .refine((v) => /^\+?\d{7,15}$/.test(v))
+    .optional(),
+  familySide: z.enum(['dad', 'mom', 'both', 'unspecified']).optional(),
+  groupId: z.string().uuid().nullable().optional(),
+  assignedSeats: z.number().int().min(1).max(20).nullable().optional(),
+  inviteStatus: z.enum(['draft', 'tested', 'sent']).optional(),
+  lastSentAt: z.string().datetime({ offset: true }).nullable().optional(),
+  dismissedDuplicateOf: z.string().uuid().nullable().optional(),
+  notes: z
+    .string()
+    .max(240)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v ? cleanText(v) : null)),
+});
+
+export const inviteeBulkImportSchema = z.object({
+  rawText: z.string().min(2).max(20000),
+  defaultFamilySide: z.enum(['dad', 'mom', 'both', 'unspecified']).optional().default('unspecified'),
+  defaultGroupId: z.string().uuid().nullable().optional().default(null),
+  defaultCountryCode: z
+    .string()
+    .trim()
+    .regex(/^\+?\d{1,4}$/)
+    .optional()
+    .default('57'),
+});
+
+export const groupPoolCreateSchema = z.object({
+  action: z.literal('create'),
+  groupSlug: z.string().trim().toLowerCase().min(2).max(80),
+  giftId: z.string().uuid().nullable().optional().default(null),
+  title: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 3 && v.length <= 120, {
+      message: 'Escribe un título para la vaquita (mínimo 3 caracteres).',
+    }),
+  targetAmount: z.number().int().min(0).max(100000000).nullable().optional().default(null),
+  note: z
+    .string()
+    .max(300)
+    .nullable()
+    .optional()
+    .transform((v) => (v ? cleanText(v) : null)),
+  createdByName: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 100, {
+      message: 'Escribe tu nombre para crear la vaquita.',
+    }),
+  initialPhone: z
+    .string()
+    .transform(normalizePhone)
+    .refine((v) => v === '' || /^\+?\d{7,15}$/.test(v), {
+      message: 'Ingresa un teléfono válido.',
+    })
+    .optional()
+    .default(''),
+  initialAmount: z.number().int().min(0).max(50000000).optional().default(0),
+  deliveryMethod: z
+    .enum(['nequi_llave', 'in_person', 'envelope', 'buy_directly'])
+    .optional()
+    .default('nequi_llave'),
+});
+
+export const groupPoolPledgeSchema = z.object({
+  action: z.literal('pledge'),
+  groupSlug: z.string().trim().toLowerCase().min(2).max(80),
+  poolId: z.string().uuid(),
+  memberName: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 100, {
+      message: 'Escribe tu nombre completo.',
+    }),
+  memberPhone: z
+    .string()
+    .transform(normalizePhone)
+    .refine((v) => /^\+?\d{7,15}$/.test(v), {
+      message: 'Ingresa un teléfono válido.',
+    }),
+  amount: z.number().int().min(1000, 'El aporte mínimo en la vaquita es $1.000 COP.').max(50000000),
+  deliveryMethod: z
+    .enum(['nequi_llave', 'in_person', 'envelope', 'buy_directly'])
+    .optional()
+    .default('nequi_llave'),
+});
+
+export const groupPoolActionSchema = z.discriminatedUnion('action', [
+  groupPoolCreateSchema,
+  groupPoolPledgeSchema,
+]);
+
+export const adminGroupPoolPatchSchema = z.object({
+  isActive: z.boolean().optional(),
+  pledgeId: z.string().uuid().optional(),
+  pledgeStatus: z.enum(['pending', 'confirmed']).optional(),
+  deletePledgeId: z.string().uuid().optional(),
+});
+
 export const adminLoginSchema = z.object({
   password: z.string().min(1, 'Ingresa la contraseña del Panel de Papás.').max(128),
 });
@@ -292,3 +438,8 @@ export type GroupMemberInput = z.infer<typeof groupMemberSchema>;
 export type GroupInput = z.infer<typeof groupInputSchema>;
 export type GroupPatchInput = z.infer<typeof groupPatchSchema>;
 export type AdminRsvpPatchInput = z.infer<typeof adminRsvpPatchSchema>;
+export type InviteeInput = z.infer<typeof inviteeInputSchema>;
+export type InviteePatchInput = z.infer<typeof inviteePatchSchema>;
+export type InviteeBulkImportInput = z.infer<typeof inviteeBulkImportSchema>;
+export type GroupPoolActionInput = z.infer<typeof groupPoolActionSchema>;
+export type AdminGroupPoolPatchInput = z.infer<typeof adminGroupPoolPatchSchema>;

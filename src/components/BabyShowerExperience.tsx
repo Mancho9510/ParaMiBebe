@@ -2,13 +2,15 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Lock } from 'lucide-react';
+import { ArrowLeft, Lock, Moon, Sun } from 'lucide-react';
+import { getShortBabyName, getThemeAsset } from '@/lib/theme-assets';
 import type { PublicBootstrapPayload } from '@/lib/types';
 import { CloudTransition, type CloudCurtainPhase } from './CloudTransition';
 import { CloudWishesMural } from './CloudWishesMural';
 import { LullabyPlayer } from './LullabyPlayer';
 import { RsvpWizard } from './RsvpWizard';
 import { StardustTrail } from './StardustTrail';
+import { StarryNightBackdrop } from './StarryNightBackdrop';
 import { StorybookIntro } from './StorybookIntro';
 import { WatercolorCloudsBackdrop } from './WatercolorCloudsBackdrop';
 
@@ -16,7 +18,7 @@ interface BabyShowerExperienceProps {
   initialData: PublicBootstrapPayload;
 }
 
-const INTRO_SEEN_KEY = 'gabriel_intro_seen_v1';
+const INTRO_SEEN_KEY = 'baby_shower_intro_seen_v1';
 
 export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
   initialData,
@@ -25,9 +27,22 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
   const [phase, setPhase] = useState<'intro' | 'form' | 'mural'>('intro');
   const [curtainPhase, setCurtainPhase] = useState<CloudCurtainPhase>('idle');
   const [alreadySeen, setAlreadySeen] = useState(false);
+  // Arranca SIEMPRE en modo claro; el usuario puede activar el cielo nocturno estrellado manualmente
+  const [colorMode, setColorMode] = useState<'light' | 'dark'>('light');
 
   const timersRef = useRef<number[]>([]);
   const muralSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const themeVariant = data.settings.themeVariant ?? 'boy';
+  const fontPreset = data.settings.fontPreset ?? 'fredoka';
+  const shortBabyName = getShortBabyName(data.settings.babyName);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = themeVariant;
+    root.dataset.colorMode = colorMode;
+    root.dataset.font = fontPreset;
+  }, [themeVariant, colorMode, fontPreset]);
 
   useEffect(() => {
     try {
@@ -153,39 +168,73 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
           : 'min-h-[100dvh]'
       }`}
     >
-      <WatercolorCloudsBackdrop />
-      <StardustTrail />
+      <StarryNightBackdrop visible={colorMode === 'dark'} themeVariant={themeVariant} />
+      <WatercolorCloudsBackdrop themeVariant={themeVariant} colorMode={colorMode} />
+      <StardustTrail themeVariant={themeVariant} />
 
-      {/* Logo en acuarela arriba a la izquierda, espejo armónico del botón de música */}
+      {/* Logo en acuarela arriba a la izquierda */}
       <button
         type="button"
         onClick={handleLogoClick}
         aria-label={
           phase !== 'intro'
-            ? 'Volver a la portada de Gabriel Eduardo'
-            : 'Inicio — Baby Shower de Gabriel Eduardo'
+            ? `Volver a la portada de ${shortBabyName}`
+            : `Inicio — Baby Shower de ${shortBabyName}`
         }
-        title="Baby Shower de Gabriel Eduardo"
+        title={`Baby Shower de ${shortBabyName}`}
         className="fixed top-4 left-4 z-50 min-h-[44px] px-2.5 sm:px-3.5 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-sky-200/80 shadow-[0_8px_22px_-8px_rgba(35,57,77,0.22)] flex items-center gap-2 hover:bg-white active:scale-[0.97] transition-[transform,background-color] duration-150 cursor-pointer"
       >
         <img
-          src="/illustrations/logo-bebe.png"
-          alt="Logo acuarela Gabriel Eduardo"
+          src={getThemeAsset('logo-bebe.png', themeVariant)}
+          alt={`Logo acuarela ${shortBabyName}`}
           className="w-8 h-8 object-contain shrink-0"
         />
         <span className="hidden min-[420px]:inline font-storybook text-base sm:text-lg font-bold text-[#23394d] leading-none pr-1">
-          Gabriel Eduardo
+          {shortBabyName}
         </span>
       </button>
 
-      <LullabyPlayer />
-      <CloudTransition phase={curtainPhase} />
+      {/* Controles arriba a la derecha: selector de cielo nocturno + música de cuna */}
+      <div className="fixed top-4 right-4 z-50 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setColorMode((prev) => (prev === 'light' ? 'dark' : 'light'))}
+          aria-label={
+            colorMode === 'dark'
+              ? 'Cambiar a modo día luminoso'
+              : 'Cambiar a cielo nocturno estrellado'
+          }
+          title={colorMode === 'dark' ? 'Modo día' : 'Cielo estrellado (noche)'}
+          className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-full bg-white/90 backdrop-blur-md border border-sky-200/80 shadow-[0_8px_22px_-8px_rgba(35,57,77,0.22)] flex items-center justify-center gap-1.5 text-xs font-bold text-[#23394d] hover:bg-white active:scale-[0.97] transition-[transform,background-color] duration-150 cursor-pointer"
+        >
+          {colorMode === 'dark' ? (
+            <>
+              <Sun className="w-4 h-4 text-[#d8a35d]" />
+              <span className="hidden sm:inline">Día</span>
+            </>
+          ) : (
+            <>
+              <Moon className="w-4 h-4 text-[#5a9fd4]" />
+              <span className="hidden sm:inline">Noche</span>
+            </>
+          )}
+        </button>
+
+        <LullabyPlayer inline />
+      </div>
+
+      <CloudTransition
+        phase={curtainPhase}
+        themeVariant={themeVariant}
+        colorMode={colorMode}
+      />
 
       <div className={`flex-1 flex flex-col ${phase === 'intro' ? 'min-h-0' : ''}`}>
         {phase === 'intro' && (
           <StorybookIntro
             settings={data.settings}
             group={data.group}
+            colorMode={colorMode}
             alreadySeen={alreadySeen}
             wishesCount={data.wishes.length}
             onStartConfirm={handleStartWithCloudTransition}
@@ -227,7 +276,7 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
           </div>
         )}
 
-        {/* Muro de Deseos en las Nubes: en móvil en portada, y completo en formulario o vista mural */}
+        {/* Muro de Deseos en las Nubes: solo lectura pública */}
         <div
           ref={muralSectionRef}
           className={phase === 'intro' ? 'md:hidden' : 'block'}
@@ -236,6 +285,8 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
             wishes={data.wishes}
             babyName={data.settings.babyName}
             parentsNames={data.settings.parentsNames}
+            themeVariant={themeVariant}
+            colorMode={colorMode}
             onWriteWish={handleStartWithCloudTransition}
           />
         </div>

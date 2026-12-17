@@ -16,7 +16,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: PREVIEW_CRAWLERS,
-        allow: ['/', '/invitacion/', '/api/og/'],
+        allow: ['/', '/invitacion/', '/api/og/', '/api/invitacion/'],
         disallow: ['/admin', '/api/admin/', '/api/public/'],
       },
       {

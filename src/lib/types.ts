@@ -8,6 +8,16 @@ export type ContributionStatus = 'pending' | 'confirmed';
 
 export type GroupMemberRole = 'adult' | 'child';
 
+export type ThemeVariant = 'boy' | 'girl';
+
+export type BalloonStyle = 'watercolor_bubble' | 'foil_3d';
+
+export type FontPreset = 'fredoka' | 'baloo2';
+
+export type FamilySide = 'dad' | 'mom' | 'both' | 'unspecified';
+
+export type InviteStatus = 'draft' | 'tested' | 'sent';
+
 export interface GroupMember {
   id: string;
   name: string;
@@ -25,6 +35,7 @@ export interface PublicGroupMemberStatus {
 export type FamilyConflictCode =
   | 'GROUP_FULL'
   | 'GROUP_SEATS_EXCEEDED'
+  | 'OPEN_GROUP_LIMIT_EXCEEDED'
   | 'MEMBERS_ALREADY_CONFIRMED'
   | 'DUPLICATE_PHONE'
   | 'NAME_OVERLAP';
@@ -32,6 +43,7 @@ export type FamilyConflictCode =
 /** Configuración privada completa en base de datos */
 export interface EventSettings {
   id: string;
+  eventId?: string;
   babyName: string;
   parentsNames: string;
   invitationPhrase: string;
@@ -45,16 +57,25 @@ export interface EventSettings {
   llaveBreB: string;
   whatsappContact: string;
   communalShortfallNote: string;
+  themeVariant: ThemeVariant;
+  balloonStyle: BalloonStyle;
+  fontPreset: FontPreset;
+  giftGratitudeNote: string;
   updatedAt: string;
 }
 
 /** Grupo personalizado de invitación */
 export interface InvitationGroup {
   id: string;
+  eventId?: string;
   slug: string;
   groupName: string;
   customMessage: string;
   reservedSeats: number;
+  isOpenGroup: boolean;
+  maxSeatsPerRsvp: number;
+  showGroupAttendees: boolean;
+  showGroupGiftActivity: boolean;
   members?: GroupMember[];
   createdAt: string;
 }
@@ -62,6 +83,7 @@ export interface InvitationGroup {
 /** Registro interno de regalo */
 export interface GiftRecord {
   id: string;
+  eventId?: string;
   title: string;
   description: string;
   category: GiftCategory;
@@ -77,6 +99,7 @@ export interface GiftRecord {
 /** Registro privado de confirmación RSVP (contiene PII, NUNCA sale al cliente público) */
 export interface PrivateRsvp {
   id: string;
+  eventId?: string;
   guestName: string;
   guestPhone: string;
   attending: boolean;
@@ -109,10 +132,55 @@ export interface CommunalAllocationResult {
 /** Registro privado de aporte/reserva (contiene PII, NUNCA sale al cliente público) */
 export interface PrivateContribution {
   id: string;
+  eventId?: string;
   giftId: string;
   rsvpId: string | null;
   contributorName: string;
   contributorPhone: string;
+  amount: number;
+  deliveryMethod: DeliveryMethod;
+  status: ContributionStatus;
+  createdAt: string;
+}
+
+/** Lista preliminar unificada de invitados (contiene PII, NUNCA sale al cliente público) */
+export interface InviteeRecord {
+  id: string;
+  eventId?: string;
+  fullName: string;
+  phone: string;
+  phoneNormalized: string;
+  familySide: FamilySide;
+  groupId: string | null;
+  assignedSeats: number | null;
+  inviteStatus: InviteStatus;
+  lastSentAt: string | null;
+  dismissedDuplicateOf: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+/** Vaquita grupal privada en base de datos */
+export interface GroupPoolRecord {
+  id: string;
+  eventId?: string;
+  groupSlug: string;
+  giftId: string | null;
+  title: string;
+  targetAmount: number | null;
+  note: string | null;
+  isActive: boolean;
+  createdByName: string;
+  createdAt: string;
+}
+
+/** Aporte a vaquita grupal en base de datos (contiene teléfono privado) */
+export interface GroupPoolPledgeRecord {
+  id: string;
+  poolId: string;
+  rsvpId: string | null;
+  memberName: string;
+  memberPhone: string;
   amount: number;
   deliveryMethod: DeliveryMethod;
   status: ContributionStatus;
@@ -125,6 +193,9 @@ export interface DatabaseState {
   gifts: GiftRecord[];
   rsvps: PrivateRsvp[];
   contributions: PrivateContribution[];
+  invitees: InviteeRecord[];
+  groupPools: GroupPoolRecord[];
+  groupPoolPledges: GroupPoolPledgeRecord[];
 }
 
 /** Proyección pública 100% libre de PII */
@@ -142,6 +213,11 @@ export interface PublicEventSettings {
   llaveBreB: string;
   whatsappContact: string;
   communalShortfallNote: string;
+  themeVariant: ThemeVariant;
+  balloonStyle: BalloonStyle;
+  fontPreset: FontPreset;
+  giftGratitudeNote: string;
+  updatedAt: string;
 }
 
 export interface PublicGroupConfirmedEntry {
@@ -155,6 +231,33 @@ export interface PublicGroupConfirmedEntry {
   createdAt: string;
 }
 
+export interface PublicGroupGiftContributor {
+  firstName: string;
+  amount: number;
+  createdAt: string;
+}
+
+export interface PublicGroupPoolPledge {
+  id: string;
+  firstName: string;
+  amount: number;
+  status: ContributionStatus;
+  createdAt: string;
+}
+
+export interface PublicGroupPool {
+  id: string;
+  groupSlug: string;
+  giftId: string | null;
+  title: string;
+  targetAmount: number | null;
+  note: string | null;
+  createdByFirstName: string;
+  totalAmount: number;
+  pledges: PublicGroupPoolPledge[];
+  createdAt: string;
+}
+
 export interface PublicGroupGreeting {
   slug: string;
   groupName: string;
@@ -162,8 +265,14 @@ export interface PublicGroupGreeting {
   reservedSeats: number;
   confirmedSeatsCount: number;
   remainingSeats: number;
+  isOpenGroup: boolean;
+  maxSeatsPerRsvp: number;
+  showGroupAttendees: boolean;
+  showGroupGiftActivity: boolean;
   members: PublicGroupMemberStatus[];
   confirmedEntries: PublicGroupConfirmedEntry[];
+  groupGiftActivity: Record<string, PublicGroupGiftContributor[]>;
+  groupPools: PublicGroupPool[];
 }
 
 export interface PublicGift {
@@ -210,6 +319,9 @@ export interface AdminDashboardPayload {
   gifts: GiftRecord[];
   rsvps: PrivateRsvp[];
   contributions: PrivateContribution[];
+  invitees: InviteeRecord[];
+  groupPools: GroupPoolRecord[];
+  groupPoolPledges: GroupPoolPledgeRecord[];
   storageMode: 'supabase' | 'local-json';
   usingDefaultPassword: boolean;
 }

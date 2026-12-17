@@ -111,7 +111,7 @@ const LULLABY_SCORE: LullabyStep[] = [
 
 const BEAT_SEC = 0.65; // ~92 BPM sereno de canción de cuna
 
-export const LullabyPlayer: React.FC = () => {
+export const LullabyPlayer: React.FC<{ inline?: boolean }> = ({ inline = false }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const ctxRef = useRef<AudioContext | null>(null);
   const filterRef = useRef<BiquadFilterNode | null>(null);
@@ -249,7 +249,9 @@ export const LullabyPlayer: React.FC = () => {
       onClick={togglePlay}
       aria-label={isPlaying ? 'Silenciar canción de cuna' : 'Escuchar canción de cuna suave'}
       title={isPlaying ? 'Silenciar canción de cuna' : 'Música de cuna suave'}
-      className="fixed top-4 right-4 z-50 min-h-[44px] px-3.5 py-2 rounded-full bg-white/90 backdrop-blur-md border border-sky-200/80 shadow-[0_8px_22px_-8px_rgba(35,57,77,0.22)] flex items-center gap-2 text-xs sm:text-sm font-bold text-[#23394d] hover:bg-white active:scale-[0.97] transition-[transform,background-color] duration-150 cursor-pointer"
+      className={`${
+        inline ? '' : 'fixed top-4 right-4 z-50'
+      } min-h-[44px] px-3 sm:px-3.5 py-2 rounded-full bg-white/90 backdrop-blur-md border border-sky-200/80 shadow-[0_8px_22px_-8px_rgba(35,57,77,0.22)] flex items-center gap-2 text-xs sm:text-sm font-bold text-[#23394d] hover:bg-white active:scale-[0.97] transition-[transform,background-color] duration-150 cursor-pointer`}
     >
       {isPlaying ? (
         <>

@@ -30,6 +30,7 @@ import {
   normalizePersonName,
 } from '@/lib/family-dedup';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
+import { getShortBabyName, getThemeAsset, resolveThemedImageUrl } from '@/lib/theme-assets';
 import type {
   CommunalAllocationResult,
   DeliveryMethod,
@@ -46,6 +47,7 @@ import {
   ToyRockingHorseIcon,
   ToyStackingRingsIcon,
 } from './BabyToyIcons';
+import { GroupPoolSection } from './GroupPoolSection';
 import { SandPaintedGiftCard } from './SandPaintedGiftCard';
 
 interface RsvpWizardProps {
@@ -73,6 +75,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   onViewMural,
 }) => {
   const { settings, group, gifts } = initialData;
+  const themeVariant = settings.themeVariant ?? 'boy';
+  const shortBabyName = getShortBabyName(settings.babyName);
 
   const [step, setStep] = useState(1);
   const [guestName, setGuestName] = useState('');
@@ -377,31 +381,40 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     }
   }, [otherAvailableCommunalGifts, overflowTarget]);
 
-  const hasNominalMembers = Boolean(group && group.members.length > 0);
+  const hasNominalMembers = Boolean(group && !group.isOpenGroup && group.members.length > 0);
+  const isOpenGroup = Boolean(group?.isOpenGroup);
+  const showGroupAttendees = Boolean(group?.showGroupAttendees);
+  const maxSeatsAllowed = group
+    ? isOpenGroup
+      ? Math.max(1, group.maxSeatsPerRsvp ?? 2)
+      : group.remainingSeats
+    : 15;
   const isGroupFull = Boolean(
     group &&
+      !isOpenGroup &&
       (group.remainingSeats <= 0 ||
         (group.members.length > 0 &&
           group.members.every((m) => Boolean(m.confirmedByFirstName)))),
   );
 
   const selectedMembersList = useMemo(() => {
-    if (!group || group.members.length === 0) return [];
+    if (!group || isOpenGroup || group.members.length === 0) return [];
     const idSet = new Set(selectedMemberIds);
     return group.members.filter((m) => idSet.has(m.id) && !m.confirmedByFirstName);
-  }, [group, selectedMemberIds]);
+  }, [group, isOpenGroup, selectedMemberIds]);
 
   const nameOverlaps = useMemo(() => {
-    if (!group || group.members.length > 0) {
+    if (!group || !showGroupAttendees || group.members.length > 0) {
       return { matchedSelf: null, matchedCompanions: [] };
     }
     return findClientNameOverlaps(guestName, companionNames, group.confirmedEntries);
-  }, [group, guestName, companionNames]);
+  }, [group, showGroupAttendees, guestName, companionNames]);
 
   const hasNameOverlap = Boolean(
     attending &&
       !alreadyRegisteredByFamily &&
       group &&
+      showGroupAttendees &&
       !hasNominalMembers &&
       (nameOverlaps.matchedSelf || nameOverlaps.matchedCompanions.length > 0),
   );
@@ -414,21 +427,20 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     }
   }, [isGroupFull, attending]);
 
-  // Capa A: en modo numérico, mantener adultos + niños dentro de los cupos restantes
+  // Capa A: en modo numérico o grupo libre, mantener adultos + niños dentro del tope permitido
   useEffect(() => {
     if (
       !group ||
       hasNominalMembers ||
       !attending ||
       alreadyRegisteredByFamily ||
-      group.remainingSeats <= 0
+      maxSeatsAllowed <= 0
     ) {
       return;
     }
-    const maxSeats = group.remainingSeats;
-    if (adultsCount + childrenCount > maxSeats) {
-      const nextChildren = Math.min(childrenCount, Math.max(0, maxSeats - 1));
-      const nextAdults = Math.max(1, Math.min(adultsCount, maxSeats - nextChildren));
+    if (adultsCount + childrenCount > maxSeatsAllowed) {
+      const nextChildren = Math.min(childrenCount, Math.max(0, maxSeatsAllowed - 1));
+      const nextAdults = Math.max(1, Math.min(adultsCount, maxSeatsAllowed - nextChildren));
       if (nextChildren !== childrenCount) setChildrenCount(nextChildren);
       if (nextAdults !== adultsCount) setAdultsCount(nextAdults);
     }
@@ -437,6 +449,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     hasNominalMembers,
     attending,
     alreadyRegisteredByFamily,
+    maxSeatsAllowed,
     adultsCount,
     childrenCount,
   ]);
@@ -586,8 +599,10 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         if (adultsCount < 1) {
           return 'Indica al menos 1 adulto si asistirás al baby shower.';
         }
-        if (group && adultsCount + childrenCount > group.remainingSeats) {
-          return `Solo quedan ${group.remainingSeats} cupo(s) disponible(s) para ${group.groupName}.`;
+        if (adultsCount + childrenCount > maxSeatsAllowed) {
+          return isOpenGroup
+            ? `En este enlace puedes confirmar máximo ${maxSeatsAllowed} persona(s) por registro.`
+            : `Solo quedan ${maxSeatsAllowed} cupo(s) disponible(s) para ${group?.groupName}.`;
         }
         if (hasNameOverlap && !confirmDistinctGuests) {
           return 'Vemos nombres que ya fueron anotados en tu grupo. Elige "Ya me anotó un familiar" o confirma que son personas distintas.';
@@ -745,6 +760,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           const familyCodes: FamilyConflictCode[] = [
             'GROUP_FULL',
             'GROUP_SEATS_EXCEEDED',
+            'OPEN_GROUP_LIMIT_EXCEEDED',
             'MEMBERS_ALREADY_CONFIRMED',
             'DUPLICATE_PHONE',
             'NAME_OVERLAP',
@@ -815,6 +831,26 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
   const renderFamilyGroupStatusCard = () => {
     if (!group) return null;
+
+    if (group.isOpenGroup && !group.showGroupAttendees) {
+      return (
+        <div className="p-4 rounded-2xl bg-sky-50/85 border border-sky-200/80 space-y-1.5 text-left">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs sm:text-sm font-bold text-[#23394d] flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-[#5a9fd4]" />
+              <span>Invitación especial · {group.groupName}</span>
+            </p>
+            <span className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-xs font-bold text-[#3d7fb4] tabular-nums">
+              Máximo {maxSeatsAllowed} {maxSeatsAllowed === 1 ? 'persona' : 'personas'} por registro
+            </span>
+          </div>
+          <p className="text-xs text-[#4e677d] leading-snug">
+            Esta es una invitación personal. Tu asistencia y cualquier detalle que elijas se mantienen privados frente a otros invitados.
+          </p>
+        </div>
+      );
+    }
+
     return (
       <div className="p-4 rounded-2xl bg-sky-50/85 border border-sky-200/80 space-y-2.5 text-left">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -822,95 +858,113 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             <Users className="w-4 h-4 text-[#5a9fd4]" />
             <span>Grupo: {group.groupName}</span>
           </p>
-          <span className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-xs font-bold text-[#3d7fb4] tabular-nums">
-            {group.confirmedSeatsCount} de {group.reservedSeats} cupos anotados
-            {group.remainingSeats > 0
-              ? ` · quedan ${group.remainingSeats}`
-              : ' · ¡completo!'}
-          </span>
+          {group.isOpenGroup ? (
+            <span className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-xs font-bold text-[#3d7fb4] tabular-nums">
+              Grupo libre · máx. {maxSeatsAllowed} por registro
+            </span>
+          ) : (
+            <span className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-xs font-bold text-[#3d7fb4] tabular-nums">
+              {group.confirmedSeatsCount} de {group.reservedSeats} cupos anotados
+              {group.remainingSeats > 0
+                ? ` · quedan ${group.remainingSeats}`
+                : ' · ¡completo!'}
+            </span>
+          )}
         </div>
 
-        {hasNominalMembers && group.members.length > 0 && (
-          <div className="space-y-1.5">
-            <p className="text-xs font-bold text-[#3d7fb4]">
-              Integrantes de la invitación ({group.members.filter((m) => Boolean(m.confirmedByFirstName)).length}/{group.members.length} confirmados):
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {group.members.map((member) => {
-                const confirmedBy = member.confirmedByFirstName;
-                return (
-                  <span
-                    key={member.id}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                      confirmedBy
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-white text-[#4e677d] border-sky-200'
-                    }`}
-                  >
-                    {confirmedBy ? (
-                      <>
-                        <Check className="w-3 h-3 text-[#5e9e88]" />
-                        <span>
-                          {member.name} (por {confirmedBy})
-                        </span>
-                      </>
-                    ) : (
-                      <span>○ {member.name}</span>
-                    )}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        {!group.showGroupAttendees ? (
+          <p className="text-xs text-[#4e677d] leading-snug">
+            Tienes <strong>{group.reservedSeats} cupos reservados</strong> en este grupo. La lista de otros asistentes es privada.
+          </p>
+        ) : (
+          <>
+            {hasNominalMembers && group.members.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-[#3d7fb4]">
+                  Integrantes de la invitación ({group.members.filter((m) => Boolean(m.confirmedByFirstName)).length}/{group.members.length} confirmados):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {group.members.map((member) => {
+                    const confirmedBy = member.confirmedByFirstName;
+                    return (
+                      <span
+                        key={member.id}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                          confirmedBy
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-white text-[#4e677d] border-sky-200'
+                        }`}
+                      >
+                        {confirmedBy ? (
+                          <>
+                            <Check className="w-3 h-3 text-[#5e9e88]" />
+                            <span>
+                              {member.name} (por {confirmedBy})
+                            </span>
+                          </>
+                        ) : (
+                          <span>○ {member.name}</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
-        {group.confirmedEntries.length > 0 ? (
-          <div className="space-y-1.5">
-            <p className="text-xs font-bold text-[#3d7fb4]">
-              Personas de la familia ya registradas con este enlace:
-            </p>
-            <ul className="space-y-1 text-xs text-[#23394d]">
-              {group.confirmedEntries.map((entry) => (
-                <li
-                  key={entry.id}
-                  className="flex flex-wrap items-center gap-1.5 bg-white/80 px-3 py-1.5 rounded-xl border border-sky-100"
-                >
-                  <UserCheck className="w-3.5 h-3.5 text-[#5e9e88] shrink-0" />
-                  {!entry.attending ? (
-                    <span>
-                      <strong>{entry.primaryFirstName}</strong> indicó que no podrá asistir
-                    </span>
-                  ) : entry.alreadyRegisteredByFamily || entry.seatsCount === 0 ? (
-                    <span>
-                      <strong>{entry.primaryFirstName}</strong> confirmó aparte (cupo ya contado por familiar)
-                    </span>
-                  ) : (
-                    <span>
-                      <strong>{entry.primaryFirstName}</strong> anotó{' '}
-                      <strong>
-                        {entry.seatsCount} cupo{entry.seatsCount === 1 ? '' : 's'}
-                      </strong>
-                      {entry.companionNames.length > 0 && (
-                        <span className="text-[#4e677d]">
-                          {' '}
-                          (con {entry.companionNames.join(', ')})
+            {group.confirmedEntries.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-[#3d7fb4]">
+                  Personas de tu grupo ya registradas con este enlace:
+                </p>
+                <ul className="space-y-1 text-xs text-[#23394d]">
+                  {group.confirmedEntries.map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="flex flex-wrap items-center gap-1.5 bg-white/80 px-3 py-1.5 rounded-xl border border-sky-100"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 text-[#5e9e88] shrink-0" />
+                      {!entry.attending ? (
+                        <span>
+                          <strong>{entry.primaryFirstName}</strong> indicó que no podrá asistir
+                        </span>
+                      ) : entry.alreadyRegisteredByFamily || entry.seatsCount === 0 ? (
+                        <span>
+                          <strong>{entry.primaryFirstName}</strong> confirmó aparte (cupo ya contado)
+                        </span>
+                      ) : (
+                        <span>
+                          <strong>{entry.primaryFirstName}</strong> anotó{' '}
+                          <strong>
+                            {entry.seatsCount} cupo{entry.seatsCount === 1 ? '' : 's'}
+                          </strong>
+                          {entry.companionNames.length > 0 && (
+                            <span className="text-[#4e677d]">
+                              {' '}
+                              (con {entry.companionNames.join(', ')})
+                            </span>
+                          )}
                         </span>
                       )}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <p className="text-[11px] text-[#4e677d] leading-snug pt-0.5">
-              {isGroupFull
-                ? 'Todos los cupos de este grupo ya están cubiertos. Puedes continuar con "Ya me anotó un familiar" para dejar tu mensaje en las nubes o tu regalo sin duplicar personas.'
-                : '¿Ya apareces en la lista? Igual puedes llenar tus datos: en el paso 2 elige "Ya me anotó un familiar" para dejar tu mensaje en las nubes o tu regalo sin duplicar tu cupo.'}
-            </p>
-          </div>
-        ) : (
-          <p className="text-xs text-[#4e677d] leading-snug">
-            Tienen <strong>{group.reservedSeats} cupos sugeridos</strong>. Si anotas a varios familiares aquí, los demás verán sus nombres al abrir este mismo enlace.
-          </p>
+                    </li>
+                  ))}
+                </ul>
+                {!group.isOpenGroup && (
+                  <p className="text-[11px] text-[#4e677d] leading-snug pt-0.5">
+                    {isGroupFull
+                      ? 'Todos los cupos de este grupo ya están cubiertos. Puedes continuar con "Ya me anotó un familiar" para dejar tu mensaje en las nubes o tu regalo sin duplicar personas.'
+                      : '¿Ya apareces en la lista? Igual puedes llenar tus datos: en el paso 2 elige "Ya me anotó un familiar" para dejar tu mensaje en las nubes o tu regalo sin duplicar tu cupo.'}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-[#4e677d] leading-snug">
+                {group.isOpenGroup
+                  ? `Puedes confirmar hasta ${maxSeatsAllowed} persona(s). Quienes confirmen en este enlace aparecerán aquí para coordinar entre ustedes.`
+                  : `Tienen ${group.reservedSeats} cupos sugeridos. Si anotas a varios familiares aquí, los demás verán sus nombres al abrir este mismo enlace.`}
+              </p>
+            )}
+          </>
         )}
       </div>
     );
@@ -1007,7 +1061,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         : 'No podré asistir en persona';
 
     const waText = [
-      `¡Hola Germán y Diana! Soy ${guestName.trim()}.`,
+      `¡Hola ${settings.parentsNames}! Soy ${guestName.trim()}.`,
       alreadyRegisteredByFamily
         ? `Confirmo mi asistencia al Baby Shower de ${settings.babyName} (mi cupo ya fue anotado por mi familia).`
         : attending
@@ -1017,7 +1071,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         ? `Acompañantes: ${compiledCompanionsNotes}`
         : '',
       `Detalle: ${giftSummaryText}`,
-      dedicationMessage.trim() ? `Mensaje para Gabriel: "${dedicationMessage.trim()}"` : '',
+      dedicationMessage.trim() ? `Mensaje para ${shortBabyName}: "${dedicationMessage.trim()}"` : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -1031,8 +1085,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       >
         <div className="w-32 h-32 mx-auto mb-3 animate-gentle-bob">
           <img
-            src="/illustrations/baby-cloud.png"
-            alt="Bebé Gabriel en su nube"
+            src={getThemeAsset('baby-cloud.png', themeVariant)}
+            alt={`Bebé ${shortBabyName} en su nube`}
             className="w-full h-full object-contain"
           />
         </div>
@@ -1047,7 +1101,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         </h2>
         <p className="text-sm sm:text-base text-[#4e677d] mt-2 leading-relaxed">
           {attending || alreadyRegisteredByFamily
-            ? `Germán y Diana te esperan con el corazón abierto para celebrar la llegada de ${settings.babyName}.`
+            ? `${settings.parentsNames} te esperan con el corazón abierto para celebrar la llegada de ${settings.babyName}.`
             : `Agradecemos de corazón tu cariño y buenos deseos para ${settings.babyName}.`}
         </p>
 
@@ -1187,7 +1241,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
           <div className="flex items-center gap-2 text-xs font-bold text-[#3d7fb4]">
             <img
-              src="/illustrations/stork-frame-1.png"
+              src={getThemeAsset('stork-frame-1.png', themeVariant)}
               alt=""
               aria-hidden="true"
               className="w-11 h-9 object-contain animate-cloud-slow"
@@ -1196,7 +1250,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           </div>
         </div>
 
-        {/* Sendero de nubes por donde pasea el bebé Gabriel */}
+        {/* Sendero de nubes por donde pasea el bebé */}
         <div className="relative pt-16 pb-2 px-4 sm:px-8">
           <motion.div
             animate={{ left: `calc(${babyProgressPercent}% - 38px)` }}
@@ -1207,8 +1261,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             }}
           >
             <img
-              src="/illustrations/baby-cloud.png"
-              alt="Bebé Gabriel paseando por las nubes"
+              src={getThemeAsset('baby-cloud.png', themeVariant)}
+              alt={`Bebé ${shortBabyName} paseando por las nubes`}
               className="w-full h-full object-contain animate-gentle-bob"
             />
           </motion.div>
@@ -1364,7 +1418,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             <div className="p-3.5 rounded-2xl bg-[#f5faf7] border border-[#5e9e88]/25 flex items-start gap-2.5 text-xs text-[#3b6657]">
               <Lock className="w-4 h-4 text-[#5e9e88] shrink-0 mt-0.5" />
               <span>
-                <strong>Privacidad garantizada:</strong> Tu teléfono y datos personales nunca se muestran en la página pública; solo Germán y Diana pueden verlos en su panel privado.
+                <strong>Privacidad garantizada:</strong> Tu teléfono y datos personales nunca se muestran en la página pública; solo {settings.parentsNames} pueden verlos en su panel privado.
               </span>
             </div>
           </div>
@@ -1385,7 +1439,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
             <div
               className={`grid grid-cols-1 gap-3 ${
-                group && group.confirmedSeatsCount > 0
+                group && !isOpenGroup && group.confirmedSeatsCount > 0
                   ? 'sm:grid-cols-3'
                   : 'sm:grid-cols-2'
               }`}
@@ -1418,7 +1472,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 </p>
               </button>
 
-              {group && group.confirmedSeatsCount > 0 && (
+              {group && !isOpenGroup && group.confirmedSeatsCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1582,12 +1636,12 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       <button
                         type="button"
                         disabled={
-                          Boolean(group && adultsCount + childrenCount >= group.remainingSeats) ||
+                          Boolean(group && adultsCount + childrenCount >= maxSeatsAllowed) ||
                           adultsCount >= 15
                         }
                         onClick={() =>
                           setAdultsCount((c) => {
-                            const maxTotal = group ? group.remainingSeats : 15;
+                            const maxTotal = group ? maxSeatsAllowed : 15;
                             if (c + childrenCount >= maxTotal) return c;
                             return Math.min(15, c + 1);
                           })
@@ -1623,12 +1677,12 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                       <button
                         type="button"
                         disabled={
-                          Boolean(group && adultsCount + childrenCount >= group.remainingSeats) ||
+                          Boolean(group && adultsCount + childrenCount >= maxSeatsAllowed) ||
                           childrenCount >= 15
                         }
                         onClick={() =>
                           setChildrenCount((c) => {
-                            const maxTotal = group ? group.remainingSeats : 15;
+                            const maxTotal = group ? maxSeatsAllowed : 15;
                             if (adultsCount + c >= maxTotal) return c;
                             return Math.min(15, c + 1);
                           })
@@ -1642,15 +1696,27 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   </div>
                 </div>
 
-                {group && adultsCount + childrenCount >= group.remainingSeats && (
+                {group && adultsCount + childrenCount >= maxSeatsAllowed && (
                   <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-xs text-[#23394d] flex items-start gap-2">
                     <Info className="w-4 h-4 text-[#5a9fd4] shrink-0 mt-0.5" />
                     <span>
-                      Alcanzaste el máximo de{' '}
-                      <strong>
-                        {group.remainingSeats} cupo{group.remainingSeats === 1 ? '' : 's'} restante{group.remainingSeats === 1 ? '' : 's'}
-                      </strong>{' '}
-                      disponible{group.remainingSeats === 1 ? '' : 's'} para {group.groupName}.
+                      {isOpenGroup ? (
+                        <>
+                          Este enlace permite confirmar máximo{' '}
+                          <strong>
+                            {maxSeatsAllowed} {maxSeatsAllowed === 1 ? 'persona' : 'personas'}
+                          </strong>{' '}
+                          por registro.
+                        </>
+                      ) : (
+                        <>
+                          Alcanzaste el máximo de{' '}
+                          <strong>
+                            {maxSeatsAllowed} cupo{maxSeatsAllowed === 1 ? '' : 's'} restante{maxSeatsAllowed === 1 ? '' : 's'}
+                          </strong>{' '}
+                          disponible{maxSeatsAllowed === 1 ? '' : 's'} para {group.groupName}.
+                        </>
+                      )}
                     </span>
                   </div>
                 )}
@@ -1738,9 +1804,21 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 Mesa de Regalos (100% opcional)
               </h2>
               <p className="text-sm text-[#4e677d] mt-1 leading-relaxed">
-                Tu presencia y tus oraciones son el mejor regalo. Si deseas sumarte a un detalle para Gabriel, elige aquí el regalo que prefieras:
+                {settings.giftGratitudeNote ||
+                  `Tu presencia y tu cariño son el regalo más grande para ${shortBabyName}. Si deseas sumar un granito de arena —sea cual sea el monto o detalle— lo recibimos con el corazón agradecido; cada gesto es una enorme bendición para nuestra familia.`}
               </p>
             </div>
+
+            {group?.showGroupGiftActivity && (
+              <GroupPoolSection
+                group={group}
+                settings={settings}
+                availableCommunalGifts={communalGifts.filter((g) => g.remainingAmount > 0)}
+                defaultMemberName={guestName}
+                defaultMemberPhone={guestPhone}
+                onRefreshData={onRefreshData}
+              />
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
@@ -1850,6 +1928,14 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     <SandPaintedGiftCard
                       key={gift.id}
                       gift={gift}
+                      themeVariant={themeVariant}
+                      babyName={shortBabyName}
+                      parentsNames={settings.parentsNames}
+                      groupContributors={
+                        group?.showGroupGiftActivity
+                          ? group.groupGiftActivity[gift.id] ?? []
+                          : []
+                      }
                       isSelected={selectedGiftId === gift.id}
                       contributionAmount={contributionAmount}
                       deliveryMethod={deliveryMethod}
@@ -1940,7 +2026,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                           <div>
                             <div className="h-44 sm:h-48 w-full flex items-center justify-center mb-3">
                               <img
-                                src={gift.imageUrl}
+                                src={resolveThemedImageUrl(gift.imageUrl, themeVariant)}
                                 alt={gift.title}
                                 loading="lazy"
                                 decoding="async"
@@ -1979,6 +2065,23 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                                 </div>
                               </div>
                             )}
+
+                            {group?.showGroupGiftActivity &&
+                              (group.groupGiftActivity[gift.id]?.length ?? 0) > 0 && (
+                                <div className="mt-2.5 flex flex-wrap items-center gap-1">
+                                  <span className="text-[11px] font-bold text-[#4e677d]">
+                                    En tu grupo:
+                                  </span>
+                                  {group.groupGiftActivity[gift.id].map((c, idx) => (
+                                    <span
+                                      key={`${c.firstName}-${idx}`}
+                                      className="inline-flex items-center px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-[11px] font-bold text-[#23394d]"
+                                    >
+                                      {c.firstName}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                           </div>
 
                           <div className="mt-3 pt-3 border-t border-sky-100 flex flex-wrap items-center gap-2">
@@ -2057,7 +2160,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     <a
                       href={buildWhatsappUrl(
                         settings.whatsappContact,
-                        'Hola Germán y Diana, adjunto mi comprobante de Lluvia de Sobres para Gabriel Eduardo.',
+                        `Hola ${settings.parentsNames}, adjunto mi comprobante de Lluvia de Sobres para ${settings.babyName}.`,
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -2160,7 +2263,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           <div className="space-y-5">
             <div>
               <h2 className="font-storybook text-3xl font-bold text-[#23394d]">
-                Un mensaje de amor para Gabriel
+                Un mensaje de amor para {shortBabyName}
               </h2>
               <p className="text-sm text-[#4e677d] mt-1">
                 Escribe una bendición o unas palabras bonitas: tu mensaje aparecerá flotando en una nubecita del Mural de Deseos (y luego los papás podrán imprimirlo como recuerdo).
@@ -2183,7 +2286,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   rows={4}
                   value={dedicationMessage}
                   onChange={(e) => setDedicationMessage(e.target.value)}
-                  placeholder="Ej: Bienvenido Gabriel Eduardo, que Dios ilumine siempre cada uno de tus pasos..."
+                  placeholder={`Ej: Bienvenido/a ${shortBabyName}, que Dios ilumine siempre cada uno de tus pasos...`}
                   className="cloud-input cloud-input-toy !min-h-[120px] resize-y"
                 />
               </div>

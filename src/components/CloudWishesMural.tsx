@@ -4,12 +4,15 @@ import React, { useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Cloud, Download, Hand, RotateCcw, Sparkles } from 'lucide-react';
 import { downloadCloudMuralPdf } from '@/lib/mural-pdf';
-import type { PublicWish } from '@/lib/types';
+import { getThemeAsset } from '@/lib/theme-assets';
+import type { PublicWish, ThemeVariant } from '@/lib/types';
 
 interface CloudWishesMuralProps {
   wishes: PublicWish[];
   babyName: string;
   parentsNames: string;
+  themeVariant?: ThemeVariant;
+  colorMode?: 'light' | 'dark';
   allowPdfDownload?: boolean;
   embedded?: boolean;
   onWriteWish?: () => void;
@@ -32,6 +35,8 @@ export const CloudWishesMural: React.FC<CloudWishesMuralProps> = ({
   wishes,
   babyName,
   parentsNames,
+  themeVariant = 'boy',
+  colorMode = 'light',
   allowPdfDownload = false,
   embedded = false,
   onWriteWish,
@@ -106,7 +111,15 @@ export const CloudWishesMural: React.FC<CloudWishesMuralProps> = ({
         embedded ? 'w-full' : 'max-w-5xl mx-auto px-4 pb-12 pt-4 w-full'
       }
     >
-      <div className="watercolor-card p-5 sm:p-7 relative overflow-hidden bg-gradient-to-b from-[#eef7fe]/95 via-[#f7fbff]/95 to-[#fbf9f4]/95">
+      <div
+        className={`watercolor-card p-5 sm:p-7 relative overflow-hidden ${
+          colorMode === 'dark'
+            ? ''
+            : themeVariant === 'girl'
+              ? 'bg-gradient-to-b from-[#fdf1f6]/95 via-[#fff7fa]/95 to-[#fdf8fa]/95'
+              : 'bg-gradient-to-b from-[#eef7fe]/95 via-[#f7fbff]/95 to-[#fbf9f4]/95'
+        }`}
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div className="text-center sm:text-left">
             <h2 className="font-storybook text-3xl sm:text-4xl font-bold text-[#23394d] flex items-center justify-center sm:justify-start gap-2">
@@ -164,7 +177,7 @@ export const CloudWishesMural: React.FC<CloudWishesMuralProps> = ({
           <div className="py-10 px-4 text-center flex flex-col items-center">
             <div className="relative w-64 sm:w-80 mx-auto">
               <img
-                src="/illustrations/cloud-fluffy-1.png"
+                src={getThemeAsset('cloud-fluffy-1.png', themeVariant)}
                 alt=""
                 aria-hidden="true"
                 className="w-full h-auto select-none opacity-90 animate-gentle-bob"
@@ -174,7 +187,7 @@ export const CloudWishesMural: React.FC<CloudWishesMuralProps> = ({
                   Este cielo espera tu primer deseo
                 </p>
                 <p className="text-xs text-[#4e677d] mt-1">
-                  Confirma tu asistencia y deja unas palabras bonitas para Gabriel Eduardo.
+                  Confirma tu asistencia y deja unas palabras bonitas para {babyName}.
                 </p>
               </div>
             </div>
@@ -195,7 +208,8 @@ export const CloudWishesMural: React.FC<CloudWishesMuralProps> = ({
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 items-center py-2"
           >
             {wishes.map((wish, index) => {
-              const cloudSrc = CLOUD_IMAGES[index % CLOUD_IMAGES.length];
+              const cloudFile = CLOUD_IMAGES[index % CLOUD_IMAGES.length].split('/').pop() || 'cloud-fluffy-1.png';
+              const cloudSrc = getThemeAsset(cloudFile, themeVariant);
               const offset = offsets[wish.id] ?? { x: 0, y: 0, rotate: 0, scale: 1 };
               const isLong = wish.message.length > 150;
               const isVeryLong = wish.message.length > 280;
@@ -252,7 +266,9 @@ export const CloudWishesMural: React.FC<CloudWishesMuralProps> = ({
                       className="relative z-10 w-[72%] px-3.5 py-4 rounded-[999px] text-center flex flex-col items-center justify-center"
                       style={{
                         background:
-                          'radial-gradient(circle, rgba(255,255,255,0.88) 0%, rgba(255,255,255,0.68) 65%, transparent 100%)',
+                          colorMode === 'dark'
+                            ? 'radial-gradient(circle, rgba(22,36,56,0.88) 0%, rgba(22,36,56,0.68) 65%, transparent 100%)'
+                            : 'radial-gradient(circle, rgba(255,255,255,0.88) 0%, rgba(255,255,255,0.68) 65%, transparent 100%)',
                       }}
                     >
                       <p

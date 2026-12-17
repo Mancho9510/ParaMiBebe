@@ -13,8 +13,10 @@ import type {
   PublicBootstrapPayload,
   PublicGift,
   PublicGroupConfirmedEntry,
+  PublicGroupGiftContributor,
   PublicGroupGreeting,
   PublicGroupMemberStatus,
+  PublicGroupPool,
   PublicWish,
 } from './types';
 
@@ -22,6 +24,11 @@ function extractCompanionFirstNames(notes: string | null): string[] {
   return parseCompanionNamesList(notes)
     .map((part) => part.split(/\s+/)[0])
     .filter(Boolean);
+}
+
+function firstNameOnly(raw: string | null | undefined, fallback = 'Invitado'): string {
+  const first = (raw ?? '').trim().split(/\s+/)[0];
+  return first || fallback;
 }
 
 function buildPublicGroupGreeting(
@@ -33,7 +40,12 @@ function buildPublicGroupGreeting(
     (r) => r.groupSlug?.toLowerCase() === groupSlugLower,
   );
 
-  const confirmedEntries: PublicGroupConfirmedEntry[] = groupRsvps.map((r) => {
+  const showAttendees = Boolean(group.showGroupAttendees);
+  const showGiftActivity = Boolean(group.showGroupGiftActivity);
+  const isOpenGroup = Boolean(group.isOpenGroup);
+  const maxSeatsPerRsvp = Math.max(1, group.maxSeatsPerRsvp ?? 2);
+
+  const allEntries: PublicGroupConfirmedEntry[] = groupRsvps.map((r) => {
     const isAlreadyCounted = Boolean(
       r.alreadyRegisteredByFamily ||
         (r.attending && r.adultsCount === 0 && r.childrenCount === 0),
@@ -44,7 +56,7 @@ function buildPublicGroupGreeting(
         : 0;
     return {
       id: r.id,
-      primaryFirstName: r.guestName.trim().split(/\s+/)[0] || 'Familiar',
+      primaryFirstName: firstNameOnly(r.guestName, 'Familiar'),
       attending: r.attending,
       alreadyRegisteredByFamily: isAlreadyCounted,
       seatsCount,
@@ -58,13 +70,22 @@ function buildPublicGroupGreeting(
   });
 
   const reservedSeats = getEffectiveGroupSeats(group);
-  const confirmedSeatsCount = confirmedEntries.reduce(
-    (sum, entry) => sum + entry.seatsCount,
-    0,
-  );
+  const confirmedSeatsCount = isOpenGroup
+    ? 0
+    : allEntries.reduce((sum, entry) => sum + entry.seatsCount, 0);
 
   const seatBearingRsvps = groupRsvps.filter(isSeatBearingAttendance);
   const members: PublicGroupMemberStatus[] = (group.members ?? []).map((member) => {
+    if (!showAttendees) {
+      return {
+        id: member.id,
+        name: member.name,
+        role: member.role,
+        confirmedByFirstName: null,
+        confirmedRsvpId: null,
+      };
+    }
+
     const directMatch = seatBearingRsvps.find((r) =>
       (r.confirmedMemberIds ?? []).includes(member.id),
     );
@@ -81,11 +102,58 @@ function buildPublicGroupGreeting(
       name: member.name,
       role: member.role,
       confirmedByFirstName: legacyMatch
-        ? legacyMatch.guestName.trim().split(/\s+/)[0] || 'Familiar'
+        ? firstNameOnly(legacyMatch.guestName, 'Familiar')
         : null,
       confirmedRsvpId: legacyMatch?.id ?? null,
     };
   });
+
+  // Privacidad estricta: solo los aportes de ESTE mismo grupo si el toggle está activado
+  const groupGiftActivity: Record<string, PublicGroupGiftContributor[]> = {};
+  if (showGiftActivity) {
+    const groupRsvpIds = new Set(groupRsvps.map((r) => r.id));
+    for (const contrib of state.contributions) {
+      if (!contrib.rsvpId || !groupRsvpIds.has(contrib.rsvpId)) continue;
+      if (!groupGiftActivity[contrib.giftId]) {
+        groupGiftActivity[contrib.giftId] = [];
+      }
+      groupGiftActivity[contrib.giftId].push({
+        firstName: firstNameOnly(contrib.contributorName, 'Compañero'),
+        amount: Math.max(0, Number(contrib.amount) || 0),
+        createdAt: contrib.createdAt,
+      });
+    }
+  }
+
+  // Vaquitas grupales: únicamente de ESTE grupo y solo si showGroupGiftActivity === true
+  const groupPools: PublicGroupPool[] = showGiftActivity
+    ? (state.groupPools ?? [])
+        .filter((p) => p.isActive && p.groupSlug.toLowerCase() === groupSlugLower)
+        .map((pool) => {
+          const pledges = (state.groupPoolPledges ?? [])
+            .filter((pl) => pl.poolId === pool.id)
+            .map((pl) => ({
+              id: pl.id,
+              firstName: firstNameOnly(pl.memberName, 'Compañero'),
+              amount: Math.max(0, Number(pl.amount) || 0),
+              status: pl.status,
+              createdAt: pl.createdAt,
+            }));
+          const totalAmount = pledges.reduce((sum, pl) => sum + pl.amount, 0);
+          return {
+            id: pool.id,
+            groupSlug: pool.groupSlug,
+            giftId: pool.giftId,
+            title: pool.title,
+            targetAmount: pool.targetAmount,
+            note: pool.note,
+            createdByFirstName: firstNameOnly(pool.createdByName, 'Organizador'),
+            totalAmount,
+            pledges,
+            createdAt: pool.createdAt,
+          };
+        })
+    : [];
 
   return {
     slug: group.slug,
@@ -93,9 +161,17 @@ function buildPublicGroupGreeting(
     customMessage: group.customMessage,
     reservedSeats,
     confirmedSeatsCount,
-    remainingSeats: Math.max(0, reservedSeats - confirmedSeatsCount),
+    remainingSeats: isOpenGroup
+      ? maxSeatsPerRsvp
+      : Math.max(0, reservedSeats - confirmedSeatsCount),
+    isOpenGroup,
+    maxSeatsPerRsvp,
+    showGroupAttendees: showAttendees,
+    showGroupGiftActivity: showGiftActivity,
     members,
-    confirmedEntries,
+    confirmedEntries: showAttendees ? allEntries : [],
+    groupGiftActivity,
+    groupPools,
   };
 }
 
@@ -179,7 +255,7 @@ export function sanitizeBootstrapForPublic(
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((gift) => sanitizeGiftForPublic(gift, state.contributions));
 
-  // Todos los mensajes visibles salvo los ocultados manualmente desde el Panel de Papás
+  // Todos los mensajes visibles salvo los ocultados manualmente desde el Panel de Papás (solo lectura pública)
   const wishes: PublicWish[] = state.rsvps
     .filter((r) => r.showDedicationPublicly !== false && Boolean(r.dedicationMessage?.trim()))
     .map((r) => ({
@@ -207,6 +283,13 @@ export function sanitizeBootstrapForPublic(
       llaveBreB: state.settings.llaveBreB,
       whatsappContact: state.settings.whatsappContact,
       communalShortfallNote: state.settings.communalShortfallNote,
+      themeVariant: state.settings.themeVariant ?? 'boy',
+      balloonStyle: state.settings.balloonStyle ?? 'watercolor_bubble',
+      fontPreset: state.settings.fontPreset ?? 'fredoka',
+      giftGratitudeNote:
+        state.settings.giftGratitudeNote ||
+        'Tu presencia y tu cariño son el regalo más grande para nuestro bebé. Si deseas sumar un granito de arena —sea cual sea el monto o detalle— lo recibimos con el corazón agradecido; cada gesto es una enorme bendición para nuestra familia.',
+      updatedAt: state.settings.updatedAt,
     },
     group: matchedGroup ? buildPublicGroupGreeting(matchedGroup, state) : null,
     gifts: activeGifts,

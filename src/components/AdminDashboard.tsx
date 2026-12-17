@@ -20,12 +20,15 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  Palette,
   Plus,
   Send,
   Settings,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import {
@@ -37,15 +40,20 @@ import {
   parseCompanionNamesList,
 } from '@/lib/family-dedup';
 import { formatCop } from '@/lib/format';
+import { resolveThemedImageUrl } from '@/lib/theme-assets';
 import type {
   AdminDashboardPayload,
+  BalloonStyle,
+  FontPreset,
   GiftCategory,
   GiftRecord,
   GroupMemberRole,
   InvitationGroup,
   PrivateRsvp,
   PublicWish,
+  ThemeVariant,
 } from '@/lib/types';
+import { AdminInviteesTab } from './AdminInviteesTab';
 import { CloudWishesMural } from './CloudWishesMural';
 
 interface AdminDashboardProps {
@@ -53,7 +61,7 @@ interface AdminDashboardProps {
   initialData: AdminDashboardPayload | null;
 }
 
-type AdminTab = 'guests' | 'mural' | 'gifts' | 'groups' | 'settings';
+type AdminTab = 'guests' | 'invitees' | 'mural' | 'gifts' | 'groups' | 'settings';
 
 const PRESET_ILLUSTRATIONS = [
   { label: 'Coche Clásico', value: '/illustrations/gift-stroller.png' },
@@ -105,6 +113,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [groupSlug, setGroupSlug] = useState('');
   const [groupMessage, setGroupMessage] = useState('');
   const [groupSeats, setGroupSeats] = useState('2');
+  const [groupIsOpen, setGroupIsOpen] = useState(false);
+  const [groupMaxPerRsvp, setGroupMaxPerRsvp] = useState('2');
+  const [groupShowAttendees, setGroupShowAttendees] = useState(false);
+  const [groupShowGiftActivity, setGroupShowGiftActivity] = useState(false);
   const [groupMembers, setGroupMembers] = useState<
     Array<{ id?: string; name: string; role: GroupMemberRole }>
   >([]);
@@ -121,7 +133,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [editRsvpGroupSlug, setEditRsvpGroupSlug] = useState('');
   const [editRsvpCompanions, setEditRsvpCompanions] = useState('');
 
-  // Formulario de configuración del evento
+  // Formulario de configuración del evento y apariencia (monetizable)
+  const [babyName, setBabyName] = useState(initialData?.settings.babyName ?? '');
+  const [parentsNames, setParentsNames] = useState(
+    initialData?.settings.parentsNames ?? '',
+  );
+  const [themeVariant, setThemeVariant] = useState<ThemeVariant>(
+    initialData?.settings.themeVariant ?? 'boy',
+  );
+  const [balloonStyle, setBalloonStyle] = useState<BalloonStyle>(
+    initialData?.settings.balloonStyle ?? 'watercolor_bubble',
+  );
+  const [fontPreset, setFontPreset] = useState<FontPreset>(
+    initialData?.settings.fontPreset ?? 'fredoka',
+  );
+  const [giftGratitudeNote, setGiftGratitudeNote] = useState(
+    initialData?.settings.giftGratitudeNote ??
+      'Tu presencia y tu cariño son el regalo más grande para nuestro bebé. Si deseas sumar un granito de arena —sea cual sea el monto o detalle— lo recibimos con el corazón agradecido; cada gesto es una enorme bendición para nuestra familia.',
+  );
   const [eventDateLocal, setEventDateLocal] = useState(() => {
     if (!initialData?.settings.eventDate) return '';
     const d = new Date(initialData.settings.eventDate);
@@ -156,6 +185,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   );
 
   const syncSettingsFields = (next: AdminDashboardPayload) => {
+    setBabyName(next.settings.babyName);
+    setParentsNames(next.settings.parentsNames);
+    setThemeVariant(next.settings.themeVariant ?? 'boy');
+    setBalloonStyle(next.settings.balloonStyle ?? 'watercolor_bubble');
+    setFontPreset(next.settings.fontPreset ?? 'fredoka');
+    setGiftGratitudeNote(next.settings.giftGratitudeNote ?? '');
     if (next.settings.eventDate) {
       const d = new Date(next.settings.eventDate);
       if (!Number.isNaN(d.getTime())) {
@@ -484,6 +519,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGroupSlug('');
     setGroupMessage('');
     setGroupSeats('2');
+    setGroupIsOpen(false);
+    setGroupMaxPerRsvp('2');
+    setGroupShowAttendees(false);
+    setGroupShowGiftActivity(false);
     setGroupMembers([]);
     setNewMemberName('');
     setNewMemberRole('adult');
@@ -495,6 +534,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGroupSlug(grp.slug);
     setGroupMessage(grp.customMessage);
     setGroupSeats(String(getEffectiveGroupSeats(grp)));
+    setGroupIsOpen(Boolean(grp.isOpenGroup));
+    setGroupMaxPerRsvp(String(Math.max(1, grp.maxSeatsPerRsvp ?? 2)));
+    setGroupShowAttendees(Boolean(grp.showGroupAttendees));
+    setGroupShowGiftActivity(Boolean(grp.showGroupGiftActivity));
     setGroupMembers((grp.members ?? []).map((m) => ({ ...m })));
     setNewMemberName('');
     setNewMemberRole('adult');
@@ -532,8 +575,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const seatsNum = Math.max(
       1,
       parseInt(groupSeats, 10) || 2,
-      groupMembers.length,
+      groupIsOpen ? 1 : groupMembers.length,
     );
+    const maxPerRsvpNum = Math.max(1, Math.min(20, parseInt(groupMaxPerRsvp, 10) || 2));
 
     const res = await fetch(
       editingGroupId ? `/api/admin/groups/${editingGroupId}` : '/api/admin/groups',
@@ -546,14 +590,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 groupName,
                 customMessage: groupMessage,
                 reservedSeats: seatsNum,
-                members: groupMembers,
+                isOpenGroup: groupIsOpen,
+                maxSeatsPerRsvp: maxPerRsvpNum,
+                showGroupAttendees: groupShowAttendees,
+                showGroupGiftActivity: groupShowGiftActivity,
+                members: groupIsOpen ? [] : groupMembers,
               }
             : {
                 slug: cleanSlug,
                 groupName,
                 customMessage: groupMessage,
                 reservedSeats: seatsNum,
-                members: groupMembers,
+                isOpenGroup: groupIsOpen,
+                maxSeatsPerRsvp: maxPerRsvpNum,
+                showGroupAttendees: groupShowAttendees,
+                showGroupGiftActivity: groupShowGiftActivity,
+                members: groupIsOpen ? [] : groupMembers,
               },
         ),
       },
@@ -586,6 +638,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        babyName,
+        parentsNames,
+        themeVariant,
+        balloonStyle,
+        fontPreset,
+        giftGratitudeNote,
         eventDate: isoDate,
         eventTimeLabel,
         locationName,
@@ -602,10 +660,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (res.ok) {
       await refreshDashboard();
-      showToast('Configuración del evento guardada.');
+      showToast('Configuración y apariencia guardadas.');
     } else {
       const err = (await res.json()) as { error?: string };
       showToast(err.error || 'No se pudo actualizar la configuración.');
+    }
+  };
+
+  const handleTogglePoolPledgeStatus = async (
+    poolId: string,
+    pledgeId: string,
+    currentStatus: 'pending' | 'confirmed',
+  ) => {
+    const nextStatus = currentStatus === 'confirmed' ? 'pending' : 'confirmed';
+    const res = await fetch(`/api/admin/group-pools/${poolId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pledgeId, pledgeStatus: nextStatus }),
+    });
+    if (res.ok) {
+      await refreshDashboard();
+      showToast(nextStatus === 'confirmed' ? 'Aporte en vaquita confirmado.' : 'Aporte devuelto a pendiente.');
+    }
+  };
+
+  const handleDeleteGroupPool = async (poolId: string) => {
+    if (!window.confirm('¿Eliminar esta vaquita grupal y sus aportes?')) return;
+    const res = await fetch(`/api/admin/group-pools/${poolId}`, { method: 'DELETE' });
+    if (res.ok) {
+      await refreshDashboard();
+      showToast('Vaquita grupal eliminada.');
     }
   };
 
@@ -677,6 +761,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCopiedSlug(null);
     }
   };
+
+  const activeTheme = data?.settings.themeVariant ?? 'boy';
+  const browserOrigin =
+    typeof window !== 'undefined' ? window.location.origin : '';
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1');
+
+  React.useEffect(() => {
+    if (!data?.settings) return;
+    document.documentElement.dataset.theme = data.settings.themeVariant ?? 'boy';
+    document.documentElement.dataset.font = data.settings.fontPreset ?? 'fredoka';
+  }, [data?.settings]);
 
   if (!authenticated || !data) {
     return (
@@ -829,15 +927,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Navegación de pestañas */}
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'guests' as AdminTab, label: 'Invitados', icon: Users },
+            { id: 'guests' as AdminTab, label: 'Confirmados (RSVP)', icon: Users },
+            {
+              id: 'invitees' as AdminTab,
+              label: `Lista y Envíos (${data.invitees?.length ?? 0})`,
+              icon: UserPlus,
+            },
             {
               id: 'mural' as AdminTab,
               label: `Mural y PDF (${adminWishes.length})`,
               icon: Cloud,
             },
             { id: 'gifts' as AdminTab, label: 'Regalos y Aportes', icon: Gift },
-            { id: 'groups' as AdminTab, label: 'Grupos WhatsApp', icon: Send },
-            { id: 'settings' as AdminTab, label: 'Fecha y Datos', icon: Settings },
+            { id: 'groups' as AdminTab, label: 'Grupos y Vaquitas', icon: Send },
+            { id: 'settings' as AdminTab, label: 'Datos y Apariencia', icon: Palette },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1158,6 +1261,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </section>
         )}
 
+        {/* Tab 1B: Lista Preliminar Unificada y Envíos por Lotes */}
+        {activeTab === 'invitees' && (
+          <AdminInviteesTab
+            invitees={data.invitees ?? []}
+            groups={data.groups}
+            rsvps={data.rsvps}
+            settings={data.settings}
+            origin={browserOrigin}
+            onRefresh={refreshDashboard}
+            onNotice={showToast}
+            onError={showToast}
+          />
+        )}
+
         {/* Tab 2: Mural y Descarga Exclusiva de PDF */}
         {activeTab === 'mural' && (
           <div className="space-y-5">
@@ -1177,6 +1294,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               wishes={adminWishes}
               babyName={data.settings.babyName}
               parentsNames={data.settings.parentsNames}
+              themeVariant={activeTheme}
               allowPdfDownload={true}
               embedded={true}
             />
@@ -1409,7 +1527,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <img
-                            src={gift.imageUrl}
+                            src={resolveThemedImageUrl(gift.imageUrl, activeTheme)}
                             alt={gift.title}
                             className="w-14 h-14 object-contain rounded-xl border border-sky-100 bg-white"
                           />
@@ -1561,17 +1679,83 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
-                    Cupos sugeridos (máximo estricto del grupo)
+                    Tipo de grupo / cupos
                   </label>
-                  <input
-                    type="number"
-                    min={Math.max(1, groupMembers.length)}
-                    max={20}
-                    value={groupSeats}
-                    onChange={(e) => setGroupSeats(e.target.value)}
-                    className="cloud-input tabular-nums"
-                  />
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xs font-bold text-[#23394d] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={groupIsOpen}
+                        onChange={(e) => setGroupIsOpen(e.target.checked)}
+                        className="w-4 h-4 accent-[#5a9fd4]"
+                      />
+                      <span>Grupo libre (sin cupos globales)</span>
+                    </label>
+                  </div>
                 </div>
+
+                {groupIsOpen ? (
+                  <div>
+                    <label className="block text-xs font-bold text-[#23394d] mb-1">
+                      Máximo de personas por registro (ej: 2)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={groupMaxPerRsvp}
+                      onChange={(e) => setGroupMaxPerRsvp(e.target.value)}
+                      className="cloud-input tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold text-[#23394d] mb-1">
+                      Cupos sugeridos (máximo estricto del grupo)
+                    </label>
+                    <input
+                      type="number"
+                      min={Math.max(1, groupMembers.length)}
+                      max={20}
+                      value={groupSeats}
+                      onChange={(e) => setGroupSeats(e.target.value)}
+                      className="cloud-input tabular-nums"
+                    />
+                  </div>
+                )}
+
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80">
+                  <label className="flex items-start gap-2.5 text-xs text-[#23394d] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={groupShowAttendees}
+                      onChange={(e) => setGroupShowAttendees(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#5a9fd4]"
+                    />
+                    <span>
+                      <strong className="block">Mostrar asistentes de este grupo</strong>
+                      <span className="text-[11px] text-[#4e677d]">
+                        Desactívalo para amigos independientes que no se conocen entre sí.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 text-xs text-[#23394d] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={groupShowGiftActivity}
+                      onChange={(e) => setGroupShowGiftActivity(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#5e9e88]"
+                    />
+                    <span>
+                      <strong className="block">Mostrar aportes y activar Vaquita Grupal</strong>
+                      <span className="text-[11px] text-[#4e677d]">
+                        Actívalo para grupos que se conocen (ej. Hockey Ravens) y quieren coordinar un regalo entre varios.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
                     Mensaje de cariño personalizado *
@@ -1581,12 +1765,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     required
                     value={groupMessage}
                     onChange={(e) => setGroupMessage(e.target.value)}
-                    placeholder="Ej: Qué alegría invitarlos a celebrar la llegada de Gabriel..."
+                    placeholder={`Ej: Qué alegría invitarlos a celebrar la llegada de ${data.settings.babyName}...`}
                     className="cloud-input"
                   />
                 </div>
 
-                {/* Capa C: Lista nominal opcional de integrantes */}
+                {/* Capa C: Lista nominal opcional de integrantes (solo grupos con cupos fijos) */}
+                {!groupIsOpen && (
                 <div className="sm:col-span-2 p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 space-y-3">
                   <div>
                     <p className="text-xs font-bold text-[#23394d]">
@@ -1671,6 +1856,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   )}
                 </div>
+                )}
 
                 <div className="sm:col-span-2">
                   <button type="submit" className="btn-cloud-primary text-sm">
@@ -1716,7 +1902,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   0,
                 );
                 const effectiveSeats = getEffectiveGroupSeats(grp);
-                const isOverCapacity = confirmedForGroup > effectiveSeats;
+                const isOverCapacity = !grp.isOpenGroup && confirmedForGroup > effectiveSeats;
 
                 return (
                   <div
@@ -1730,9 +1916,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <p className="font-bold text-[#23394d]">
                           {grp.groupName}{' '}
                           <span className="text-xs font-semibold text-[#6c8499]">
-                            ({confirmedForGroup} / {effectiveSeats} cupos confirmados)
+                            {grp.isOpenGroup
+                              ? `(Grupo libre · ${confirmedForGroup} confirmados · máx. ${grp.maxSeatsPerRsvp ?? 2}/registro)`
+                              : `(${confirmedForGroup} / ${effectiveSeats} cupos confirmados)`}
                           </span>
                         </p>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-[#3d7fb4] border border-sky-200">
+                          {grp.showGroupAttendees ? 'Asistentes visibles' : 'Asistentes privados'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            grp.showGroupGiftActivity
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {grp.showGroupGiftActivity ? 'Vaquita grupal activa' : 'Regalos privados'}
+                        </span>
                         {isOverCapacity && (
                           <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                             Sobrecupo detectado
@@ -1794,13 +1994,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </button>
 
                       <a
-                        href={`/api/og/invitacion?grupo=${encodeURIComponent(grp.slug)}`}
+                        href={`/api/og/invitacion?grupo=${encodeURIComponent(grp.slug)}&v=${encodeURIComponent(data.settings.updatedAt)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn-cloud-secondary !min-h-[40px] text-xs !px-3"
                       >
                         <ExternalLink className="w-3.5 h-3.5 text-[#d8a35d]" />
-                        <span>Imagen</span>
+                        <span>OG 1200×630</span>
+                      </a>
+
+                      <a
+                        href={`/api/invitacion/tarjeta?grupo=${encodeURIComponent(grp.slug)}&v=${encodeURIComponent(data.settings.updatedAt)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-cloud-secondary !min-h-[40px] text-xs !px-3"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                        <span>Tarjeta QR</span>
                       </a>
 
                       <button
@@ -1844,168 +2054,407 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 );
               })}
             </section>
+
+            {/* Supervisión de Vaquitas Grupales */}
+            <section className="watercolor-card p-5 space-y-3">
+              <h2 className="font-storybook text-2xl font-bold text-[#23394d]">
+                Vaquitas grupales creadas ({(data.groupPools ?? []).length})
+              </h2>
+              {(data.groupPools ?? []).length === 0 ? (
+                <p className="text-xs text-[#6c8499]">
+                  Cuando un grupo con Vaquita Grupal activa cree una colecta entre compañeros, aparecerá aquí para confirmar sus aportes.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {(data.groupPools ?? []).map((pool) => {
+                    const pledges = (data.groupPoolPledges ?? []).filter(
+                      (pl) => pl.poolId === pool.id,
+                    );
+                    const total = pledges.reduce((s, pl) => s + pl.amount, 0);
+                    return (
+                      <div
+                        key={pool.id}
+                        className="p-4 rounded-2xl bg-white border border-sky-100 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-[#23394d]">
+                              {pool.title}{' '}
+                              <span className="text-xs font-semibold text-[#3d7fb4]">
+                                ({pool.groupSlug})
+                              </span>
+                            </p>
+                            <p className="text-xs text-[#4e677d] tabular-nums">
+                              Creada por {pool.createdByName} · Reunido:{' '}
+                              <strong>{formatCop(total)}</strong>
+                              {pool.targetAmount ? ` / ${formatCop(pool.targetAmount)}` : ' (meta libre)'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGroupPool(pool.id)}
+                            className="btn-cloud-secondary !min-h-[36px] text-xs !px-3 text-rose-700"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Eliminar vaquita</span>
+                          </button>
+                        </div>
+                        {pledges.length > 0 && (
+                          <div className="space-y-1.5 pt-2 border-t border-sky-50">
+                            {pledges.map((pl) => (
+                              <div
+                                key={pl.id}
+                                className="p-2.5 rounded-xl bg-sky-50/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="font-semibold text-[#23394d] tabular-nums">
+                                  {pl.memberName} ({pl.memberPhone}) · {formatCop(pl.amount)} ·{' '}
+                                  {DELIVERY_LABELS[pl.deliveryMethod] || pl.deliveryMethod}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleTogglePoolPledgeStatus(pool.id, pl.id, pl.status)
+                                  }
+                                  className={`min-h-[32px] px-3 rounded-full font-bold cursor-pointer ${
+                                    pl.status === 'confirmed'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-900'
+                                  }`}
+                                >
+                                  {pl.status === 'confirmed' ? 'Confirmado' : 'Pendiente · Confirmar'}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
         )}
 
-        {/* Tab 4: Configuración de Fecha y Lugar */}
+        {/* Tab 4: Datos y Apariencia (Monetizable / Personalizable) */}
         {activeTab === 'settings' && (
-          <section className="watercolor-card p-5 space-y-4">
-            <h2 className="font-storybook text-2xl font-bold text-[#23394d] flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-[#5a9fd4]" />
-              <span>Fecha, lugar y datos de contacto</span>
-            </h2>
-
-            <form onSubmit={handleSaveSettings} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Fecha y hora del evento (dejar vacío si sigue por definir)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="datetime-local"
-                    value={eventDateLocal}
-                    onChange={(e) => setEventDateLocal(e.target.value)}
-                    className="cloud-input"
-                  />
-                  {eventDateLocal && (
-                    <button
-                      type="button"
-                      onClick={() => setEventDateLocal('')}
-                      className="btn-cloud-secondary !min-h-[48px] text-xs shrink-0"
-                    >
-                      Limpiar
-                    </button>
-                  )}
+          <div className="space-y-5">
+            {isLocalHost && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs sm:text-sm text-amber-950">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <strong>Nota sobre vista previa en WhatsApp desde PC:</strong>{' '}
+                  WhatsApp no puede acceder a enlaces <code>localhost</code>. Cuando compartas el enlace publicado en producción (Vercel) y tengas configurada <code>NEXT_PUBLIC_SITE_URL</code>, el preview grande 1200×630 cargará automáticamente; mientras tanto puedes descargar o copiar la tarjeta vertical 1080×1350 desde la pestaña <strong>Lista y Envíos</strong>.
                 </div>
               </div>
+            )}
 
-              <div>
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Etiqueta de hora (ej: 3:00 p. m.)
-                </label>
-                <input
-                  type="text"
-                  value={eventTimeLabel}
-                  onChange={(e) => setEventTimeLabel(e.target.value)}
-                  className="cloud-input"
-                />
-              </div>
+            <section className="watercolor-card p-5 space-y-5">
+              <h2 className="font-storybook text-2xl font-bold text-[#23394d] flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-[#d8a35d]" />
+                <span>Personalización de Bebé, Papás, Tema y Globos</span>
+              </h2>
 
-              <div>
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Nombre del lugar
-                </label>
-                <input
-                  type="text"
-                  value={locationName}
-                  onChange={(e) => setLocationName(e.target.value)}
-                  className="cloud-input"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Dirección o detalle del lugar
-                </label>
-                <input
-                  type="text"
-                  value={locationAddress}
-                  onChange={(e) => setLocationAddress(e.target.value)}
-                  className="cloud-input"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Link de Google Maps (opcional)
-                </label>
-                <input
-                  type="url"
-                  value={mapsUrl}
-                  onChange={(e) => setMapsUrl(e.target.value)}
-                  placeholder="https://maps.google.com/..."
-                  className="cloud-input"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Frase principal de la invitación
-                </label>
-                <input
-                  type="text"
-                  value={invitationPhrase}
-                  onChange={(e) => setInvitationPhrase(e.target.value)}
-                  className="cloud-input"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Nequi / Llave Bre-B
-                </label>
-                <input
-                  type="text"
-                  value={nequiNumber}
-                  onChange={(e) => setNequiNumber(e.target.value)}
-                  className="cloud-input tabular-nums"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  WhatsApp para recibir confirmaciones (con 57)
-                </label>
-                <input
-                  type="text"
-                  value={whatsappContact}
-                  onChange={(e) => setWhatsappContact(e.target.value)}
-                  className="cloud-input tabular-nums"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Imagen de código QR Nequi / Bre-B (opcional — URL https:// o /illustrations/...)
-                </label>
-                <div className="flex flex-wrap items-center gap-3">
+              <form onSubmit={handleSaveSettings} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Nombre completo del bebé *
+                  </label>
                   <input
                     type="text"
-                    value={nequiQrUrl}
-                    onChange={(e) => setNequiQrUrl(e.target.value)}
-                    placeholder="https://... o /illustrations/qr-nequi.png"
-                    className="cloud-input flex-1 min-w-[220px]"
+                    required
+                    value={babyName}
+                    onChange={(e) => setBabyName(e.target.value)}
+                    placeholder="Ej: Gabriel Eduardo Reyes Ramírez"
+                    className="cloud-input"
                   />
-                  {nequiQrUrl.trim() && (
-                    <img
-                      src={nequiQrUrl.trim()}
-                      alt="Vista previa QR Nequi"
-                      className="w-14 h-14 rounded-xl border border-sky-200 bg-white object-contain p-1"
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Nombres de los papás *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={parentsNames}
+                    onChange={(e) => setParentsNames(e.target.value)}
+                    placeholder="Ej: Germán Eduardo & Diana Carolina"
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Tema visual (paleta e ilustraciones)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setThemeVariant('boy')}
+                      className={`min-h-[48px] px-3 rounded-2xl border text-xs font-bold cursor-pointer ${
+                        themeVariant === 'boy'
+                          ? 'bg-[#edf6fc] border-[#5a9fd4] text-[#23394d] ring-2 ring-[#5a9fd4]/25'
+                          : 'bg-white border-sky-100 text-[#4e677d]'
+                      }`}
+                    >
+                      Niño (Celeste Acuarela)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setThemeVariant('girl')}
+                      className={`min-h-[48px] px-3 rounded-2xl border text-xs font-bold cursor-pointer ${
+                        themeVariant === 'girl'
+                          ? 'bg-[#fcecf3] border-[#d96b98] text-[#3a1f2e] ring-2 ring-[#d96b98]/25'
+                          : 'bg-white border-sky-100 text-[#4e677d]'
+                      }`}
+                    >
+                      Niña (Rosa Acuarela)
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Estilo de globos del nombre del bebé
+                  </label>
+                  <select
+                    value={balloonStyle}
+                    onChange={(e) => setBalloonStyle(e.target.value as BalloonStyle)}
+                    className="cloud-input text-sm"
+                  >
+                    <option value="watercolor_bubble">Burbuja acuarela suave (Recomendado)</option>
+                    <option value="foil_3d">Globo 3D Foil brillante</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Tipografía burbuja para títulos
+                  </label>
+                  <select
+                    value={fontPreset}
+                    onChange={(e) => setFontPreset(e.target.value as FontPreset)}
+                    className="cloud-input text-sm"
+                  >
+                    <option value="fredoka">Fredoka (Redondeada, muy legible)</option>
+                    <option value="baloo2">Baloo 2 (Burbuja juguetona)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Fecha y hora del evento (dejar vacío si sigue por definir)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="datetime-local"
+                      value={eventDateLocal}
+                      onChange={(e) => setEventDateLocal(e.target.value)}
+                      className="cloud-input"
                     />
-                  )}
+                    {eventDateLocal && (
+                      <button
+                        type="button"
+                        onClick={() => setEventDateLocal('')}
+                        className="btn-cloud-secondary !min-h-[48px] text-xs shrink-0"
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Etiqueta de hora (ej: 3:00 p. m.)
+                  </label>
+                  <input
+                    type="text"
+                    value={eventTimeLabel}
+                    onChange={(e) => setEventTimeLabel(e.target.value)}
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Nombre del lugar
+                  </label>
+                  <input
+                    type="text"
+                    value={locationName}
+                    onChange={(e) => setLocationName(e.target.value)}
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Dirección o detalle del lugar
+                  </label>
+                  <input
+                    type="text"
+                    value={locationAddress}
+                    onChange={(e) => setLocationAddress(e.target.value)}
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Link de Google Maps (opcional)
+                  </label>
+                  <input
+                    type="url"
+                    value={mapsUrl}
+                    onChange={(e) => setMapsUrl(e.target.value)}
+                    placeholder="https://maps.google.com/..."
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Frase principal de la invitación
+                  </label>
+                  <input
+                    type="text"
+                    value={invitationPhrase}
+                    onChange={(e) => setInvitationPhrase(e.target.value)}
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Mensaje cálido y humilde sobre regalos / vaquita (se ve en la tarjeta y en la web)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={giftGratitudeNote}
+                    onChange={(e) => setGiftGratitudeNote(e.target.value)}
+                    className="cloud-input !min-h-[72px]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Nequi / Llave Bre-B
+                  </label>
+                  <input
+                    type="text"
+                    value={nequiNumber}
+                    onChange={(e) => setNequiNumber(e.target.value)}
+                    className="cloud-input tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    WhatsApp para recibir confirmaciones (con 57)
+                  </label>
+                  <input
+                    type="text"
+                    value={whatsappContact}
+                    onChange={(e) => setWhatsappContact(e.target.value)}
+                    className="cloud-input tabular-nums"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Imagen de código QR Nequi / Bre-B (opcional — URL https:// o /illustrations/...)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      type="text"
+                      value={nequiQrUrl}
+                      onChange={(e) => setNequiQrUrl(e.target.value)}
+                      placeholder="https://... o /illustrations/qr-nequi.png"
+                      className="cloud-input flex-1 min-w-[220px]"
+                    />
+                    {nequiQrUrl.trim() && (
+                      <img
+                        src={nequiQrUrl.trim()}
+                        alt="Vista previa QR Nequi"
+                        className="w-14 h-14 rounded-xl border border-sky-200 bg-white object-contain p-1"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Nota cálida si un regalo comunitario no completa el 100%
+                  </label>
+                  <input
+                    type="text"
+                    value={shortfallNote}
+                    onChange={(e) => setShortfallNote(e.target.value)}
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <button type="submit" className="btn-cloud-primary text-sm">
+                    <Check className="w-4 h-4" />
+                    <span>Guardar configuración y apariencia</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {/* Vista previa en vivo de las tarjetas generadas */}
+            <section className="watercolor-card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-storybook text-2xl font-bold text-[#23394d] flex items-center gap-2">
+                    <Calendar className="w-5 h-5 text-[#5a9fd4]" />
+                    <span>Vista previa de imágenes (sin puntos suspensivos)</span>
+                  </h3>
+                  <p className="text-xs text-[#4e677d]">
+                    Guarda los cambios arriba para refrescar estas previsualizaciones en vivo.
+                  </p>
                 </div>
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-[#23394d] mb-1">
-                  Nota cálida si un regalo comunitario no completa el 100%
-                </label>
-                <input
-                  type="text"
-                  value={shortfallNote}
-                  onChange={(e) => setShortfallNote(e.target.value)}
-                  className="cloud-input"
-                />
-              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-[#23394d]">
+                    1. Vista previa de enlace Open Graph (1200×630)
+                  </p>
+                  <div className="rounded-2xl overflow-hidden border border-sky-200 bg-white shadow-sm">
+                    <img
+                      src={`/api/og/invitacion?v=${encodeURIComponent(data.settings.updatedAt)}`}
+                      alt="Vista previa Open Graph 1200x630"
+                      className="w-full h-auto block"
+                    />
+                  </div>
+                </div>
 
-              <div className="sm:col-span-2">
-                <button type="submit" className="btn-cloud-primary text-sm">
-                  <Check className="w-4 h-4" />
-                  <span>Guardar configuración del evento</span>
-                </button>
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-[#23394d]">
+                    2. Tarjeta completa adjuntable con QR (1080×1350)
+                  </p>
+                  <div className="max-w-[260px] rounded-2xl overflow-hidden border border-sky-200 bg-white shadow-sm">
+                    <img
+                      src={`/api/invitacion/tarjeta?v=${encodeURIComponent(data.settings.updatedAt)}`}
+                      alt="Vista previa Tarjeta completa 1080x1350"
+                      className="w-full h-auto block"
+                    />
+                  </div>
+                  <a
+                    href={`/api/invitacion/tarjeta?download=1&v=${encodeURIComponent(data.settings.updatedAt)}`}
+                    className="btn-cloud-secondary !min-h-[38px] text-xs inline-flex"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                    <span>Descargar tarjeta general PNG</span>
+                  </a>
+                </div>
               </div>
-            </form>
-          </section>
+            </section>
+          </div>
         )}
       </div>
     </main>

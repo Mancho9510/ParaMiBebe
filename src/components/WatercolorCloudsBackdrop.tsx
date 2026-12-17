@@ -1,6 +1,13 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { getThemeAsset } from '@/lib/theme-assets';
+import type { ThemeVariant } from '@/lib/types';
+
+interface WatercolorCloudsBackdropProps {
+  themeVariant?: ThemeVariant;
+  colorMode?: 'light' | 'dark';
+}
 
 interface SkyCloudLayer {
   id: string;
@@ -122,7 +129,10 @@ const SKY_CLOUDS: SkyCloudLayer[] = [
   },
 ];
 
-export const WatercolorCloudsBackdrop: React.FC = () => {
+export const WatercolorCloudsBackdrop: React.FC<WatercolorCloudsBackdropProps> = ({
+  themeVariant = 'boy',
+  colorMode = 'light',
+}) => {
   const cloudRefs = useRef<Record<string, HTMLImageElement | null>>({});
   const resetTimersRef = useRef<Record<string, number>>({});
   const [nudges, setNudges] = useState<Record<string, CloudNudge>>({});
@@ -194,12 +204,14 @@ export const WatercolorCloudsBackdrop: React.FC = () => {
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 -z-10 overflow-hidden select-none"
     >
-      {/* Wash suave superior celeste y dorado */}
+      {/* Wash suave superior acorde al tema */}
       <div
         className="absolute -top-32 -left-24 w-[460px] h-[460px] rounded-full opacity-55 blur-3xl"
         style={{
           background:
-            'radial-gradient(circle, rgba(147,196,232,0.58) 0%, rgba(220,238,251,0.2) 65%, transparent 100%)',
+            themeVariant === 'girl'
+              ? 'radial-gradient(circle, rgba(241,169,199,0.55) 0%, rgba(252,236,243,0.2) 65%, transparent 100%)'
+              : 'radial-gradient(circle, rgba(147,196,232,0.58) 0%, rgba(220,238,251,0.2) 65%, transparent 100%)',
         }}
       />
       <div
@@ -213,6 +225,8 @@ export const WatercolorCloudsBackdrop: React.FC = () => {
       {/* Cielo lleno de nubes acuarela cruzando de un lado al otro, sensibles al toque */}
       {SKY_CLOUDS.map((cloud) => {
         const nudge = nudges[cloud.id];
+        const fileName = cloud.src.split('/').pop() || 'cloud-fluffy-1.png';
+        const themedSrc = getThemeAsset(fileName, themeVariant);
         return (
           <div
             key={cloud.id}
@@ -229,7 +243,7 @@ export const WatercolorCloudsBackdrop: React.FC = () => {
               ref={(el) => {
                 cloudRefs.current[cloud.id] = el;
               }}
-              src={cloud.src}
+              src={themedSrc}
               alt=""
               loading="eager"
               className={`h-auto ${cloud.widthClass} ${
@@ -238,7 +252,7 @@ export const WatercolorCloudsBackdrop: React.FC = () => {
                   : 'animate-cloud-cross-left'
               }`}
               style={{
-                opacity: cloud.opacity,
+                opacity: colorMode === 'dark' ? cloud.opacity * 0.36 : cloud.opacity,
                 animationDuration: cloud.duration,
                 animationDelay: cloud.delay,
               }}

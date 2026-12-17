@@ -2,15 +2,21 @@
 
 import React from 'react';
 import { motion } from 'framer-motion';
+import { getThemeAsset } from '@/lib/theme-assets';
+import type { ThemeVariant } from '@/lib/types';
 
 interface StorkStopMotionProps {
   activeFlight?: boolean;
   className?: string;
+  themeVariant?: ThemeVariant;
+  babyName?: string;
 }
 
 export const StorkStopMotion: React.FC<StorkStopMotionProps> = ({
   activeFlight = true,
   className = '',
+  themeVariant = 'boy',
+  babyName = 'nuestro bebé',
 }) => {
   return (
     <div className={`relative select-none pointer-events-none ${className}`}>
@@ -59,8 +65,8 @@ export const StorkStopMotion: React.FC<StorkStopMotionProps> = ({
         }}
       >
         <img
-          src="/illustrations/stork-frame-1.png"
-          alt="Cigüeña acuarela en vuelo trayendo al bebé Gabriel Eduardo"
+          src={getThemeAsset('stork-frame-1.png', themeVariant)}
+          alt={`Cigüeña acuarela en vuelo trayendo a ${babyName}`}
           className="w-full h-auto"
         />
       </motion.div>

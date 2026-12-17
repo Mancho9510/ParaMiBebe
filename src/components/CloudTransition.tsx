@@ -2,11 +2,15 @@
 
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { getThemeAsset } from '@/lib/theme-assets';
+import type { ThemeVariant } from '@/lib/types';
 
 export type CloudCurtainPhase = 'idle' | 'closing' | 'opening';
 
 interface CloudTransitionProps {
   phase: CloudCurtainPhase;
+  themeVariant?: ThemeVariant;
+  colorMode?: 'light' | 'dark';
 }
 
 const CURTAIN_CLOUDS: {
@@ -83,8 +87,20 @@ const CURTAIN_CLOUDS: {
   },
 ];
 
-export const CloudTransition: React.FC<CloudTransitionProps> = ({ phase }) => {
+export const CloudTransition: React.FC<CloudTransitionProps> = ({
+  phase,
+  themeVariant = 'boy',
+  colorMode = 'light',
+}) => {
   const isVisible = phase !== 'idle';
+  const veilGradient =
+    colorMode === 'dark'
+      ? themeVariant === 'girl'
+        ? 'from-[#1a0f22] via-[#271732] to-[#1a0f22]'
+        : 'from-[#0d1826] via-[#172a42] to-[#0d1826]'
+      : themeVariant === 'girl'
+        ? 'from-[#fcecf3] via-[#fff7fa] to-[#f8d8e7]'
+        : 'from-[#e4f2fc] via-[#f4fafe] to-[#dceefb]';
 
   return (
     <AnimatePresence>
@@ -109,32 +125,36 @@ export const CloudTransition: React.FC<CloudTransitionProps> = ({ phase }) => {
               ease: [0.22, 1, 0.36, 1],
             }}
             style={{ filter: 'blur(1px)' }}
-            className="absolute inset-0 bg-gradient-to-b from-[#e4f2fc] via-[#f4fafe] to-[#dceefb]"
+            className={`absolute inset-0 bg-gradient-to-b ${veilGradient}`}
           />
 
           {/* Cortina real de nubes acuarela cerrándose y volviendo a abrirse suavemente */}
-          {CURTAIN_CLOUDS.map((cloud) => (
-            <motion.img
-              key={cloud.id}
-              src={cloud.src}
-              alt=""
-              initial={{ x: cloud.openX, scale: 0.98 }}
-              animate={{
-                x: phase === 'closing' ? cloud.closedX : cloud.openX,
-                scale: phase === 'closing' ? 1.08 : 0.98,
-              }}
-              transition={{
-                duration: phase === 'closing' ? 0.52 : 0.64,
-                delay: cloud.delay,
-                ease: [0.22, 1, 0.36, 1],
-              }}
-              className="absolute left-0 h-auto max-w-none select-none drop-shadow-[0_14px_28px_rgba(90,159,212,0.18)]"
-              style={{
-                top: cloud.top,
-                width: cloud.width,
-              }}
-            />
-          ))}
+          {CURTAIN_CLOUDS.map((cloud) => {
+            const fileName = cloud.src.split('/').pop() || 'cloud-fluffy-1.png';
+            const themedSrc = getThemeAsset(fileName, themeVariant);
+            return (
+              <motion.img
+                key={cloud.id}
+                src={themedSrc}
+                alt=""
+                initial={{ x: cloud.openX, scale: 0.98 }}
+                animate={{
+                  x: phase === 'closing' ? cloud.closedX : cloud.openX,
+                  scale: phase === 'closing' ? 1.08 : 0.98,
+                }}
+                transition={{
+                  duration: phase === 'closing' ? 0.52 : 0.64,
+                  delay: cloud.delay,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="absolute left-0 h-auto max-w-none select-none drop-shadow-[0_14px_28px_rgba(90,159,212,0.18)]"
+                style={{
+                  top: cloud.top,
+                  width: cloud.width,
+                }}
+              />
+            );
+          })}
         </motion.div>
       )}
     </AnimatePresence>

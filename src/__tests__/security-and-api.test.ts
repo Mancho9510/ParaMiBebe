@@ -214,6 +214,7 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
         groupName: 'Familia Ramírez López',
         customMessage: 'Los esperamos con mucha alegría.',
         reservedSeats: 6,
+        showGroupAttendees: true,
       }),
     );
 

@@ -138,6 +138,7 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
         groupName: 'Familia Pérez',
         customMessage: 'Bienvenidos',
         reservedSeats: 6,
+        showGroupAttendees: true,
       }),
     );
 
@@ -255,6 +256,7 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
         groupName: 'Familia Castro Díaz',
         customMessage: 'Nos vemos pronto',
         reservedSeats: 4,
+        showGroupAttendees: true,
         members: [
           { name: 'Carlos Castro', role: 'adult' },
           { name: 'Diana Díaz', role: 'adult' },

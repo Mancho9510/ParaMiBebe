@@ -85,7 +85,7 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
           companionsNotes: 'Carlos Gómez, Sofía, Mateo',
           groupSlug: 'familia-cuatro',
           giftMode: 'individual',
-          selectedGiftId: '11111111-1111-4111-8111-111111111106',
+          selectedGiftId: '11111111-1111-4111-8111-111111111105',
           dedicationMessage: 'Con amor de mamá Laura',
         }),
       }),
@@ -111,7 +111,7 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
           childrenCount: 0,
           groupSlug: 'familia-cuatro',
           giftMode: 'individual',
-          selectedGiftId: '11111111-1111-4111-8111-111111111106',
+          selectedGiftId: '11111111-1111-4111-8111-111111111105',
           dedicationMessage: 'Con amor de mamá Laura',
         }),
       }),
@@ -126,7 +126,7 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
     expect(bootstrap.wishes[0].message).toBe('Con amor de mamá Laura');
 
     const gift = bootstrap.gifts.find(
-      (g) => g.id === '11111111-1111-4111-8111-111111111106',
+      (g) => g.id === '11111111-1111-4111-8111-111111111105',
     );
     expect(gift?.isReserved).toBe(true);
   });

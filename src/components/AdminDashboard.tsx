@@ -65,9 +65,21 @@ interface AdminDashboardProps {
 type AdminTab = 'guests' | 'invitees' | 'mural' | 'gifts' | 'groups' | 'settings';
 
 const PRESET_ILLUSTRATIONS = [
-  { label: 'Coche Clásico', value: '/illustrations/gift-stroller.png' },
-  { label: 'Cuna Colecho', value: '/illustrations/gift-crib.png' },
+  { label: 'Moisés / Coche', value: '/illustrations/gift-stroller.png' },
+  { label: 'Colecho / Corral', value: '/illustrations/gift-crib.png' },
   { label: 'Silla de Carro', value: '/illustrations/gift-carseat.png' },
+  { label: 'Extractor de Leche', value: '/illustrations/gift-breast-pump.png' },
+  { label: 'Silla de Comer', value: '/illustrations/gift-highchair.png' },
+  { label: 'Monitor de Bebé', value: '/illustrations/gift-baby-monitor.png' },
+  { label: 'Esterilizador', value: '/illustrations/gift-sterilizer.png' },
+  { label: 'Pañales', value: '/illustrations/gift-diapers.png' },
+  { label: 'Pañitos Húmedos', value: '/illustrations/gift-wipes.png' },
+  { label: 'Cuidado y Aseo', value: '/illustrations/gift-skincare.png' },
+  { label: 'Bolsas de Leche', value: '/illustrations/gift-milk-bags.png' },
+  { label: 'Ropita 3–12m', value: '/illustrations/gift-clothes-3m.png' },
+  { label: 'Ropita 12–18m', value: '/illustrations/gift-clothes-12m.png' },
+  { label: 'Cojín Lactancia', value: '/illustrations/gift-nursing-pillow.png' },
+  { label: 'Termo + Dispensador', value: '/illustrations/gift-thermos-set.png' },
   { label: 'Canasta / Kit', value: '/illustrations/gift-nursery-kit.png' },
   { label: 'Sonajero Acuarela', value: '/illustrations/deco-rattle.png' },
   { label: 'Cubos Acuarela', value: '/illustrations/deco-blocks.png' },

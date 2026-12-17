@@ -42,7 +42,7 @@ afterAll(async () => {
 describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
   it('nunca filtra teléfonos, nombres de aportantes ni montos individuales en /api/public/bootstrap', async () => {
     const communalGiftId = '11111111-1111-4111-8111-111111111101';
-    const individualGiftId = '11111111-1111-4111-8111-111111111104';
+    const individualGiftId = '11111111-1111-4111-8111-111111111111';
 
     const rsvp1 = rsvpSubmissionSchema.parse({
       guestName: 'Tía Secreta',
@@ -100,22 +100,46 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
     expect(communalGift.collectedAmount).toBe(150000);
     expect(communalGift.contributorsCount).toBe(1);
     expect(communalGift.hasContributors).toBe(true);
-    expect(communalGift.progressPercent).toBe(Math.round((150000 / 950000) * 100));
+    expect(communalGift.progressPercent).toBe(Math.round((150000 / 890000) * 100));
 
     const individualGift = payload.gifts.find((g: { id: string }) => g.id === individualGiftId);
     expect(individualGift.isReserved).toBe(true);
     expect(payload.group?.slug).toBe('familia-reyes');
 
-    // Catálogo ampliado incluye extractor, teteros y juguetes de estimulación
+    // Catálogo curado sin desperdicio RN: incluye 28 productos, precios exactos, pañales etapa 3+, ropa 3m+ e ilustraciones válidas
     const titles = payload.gifts.map((g: { title: string }) => g.title);
+    expect(payload.gifts).toHaveLength(28);
+    expect(titles.some((t: string) => /Etapa RN|Etapa 1|Triciclo|sombrilla/i.test(t))).toBe(false);
+    expect(titles.some((t: string) => t.includes('Pañales Etapa 3'))).toBe(true);
+    expect(titles.some((t: string) => t.includes('Pañales Etapa 4'))).toBe(true);
+    expect(titles.some((t: string) => t.includes('Pañales Etapa 5'))).toBe(true);
+    expect(titles.some((t: string) => t.includes('Talla 3–6 meses'))).toBe(true);
+    expect(titles.some((t: string) => t.includes('Talla 6–12 meses'))).toBe(true);
+    expect(titles.some((t: string) => t.includes('Talla 12–18 meses'))).toBe(true);
     expect(titles.some((t: string) => t.includes('Extractor de Leche'))).toBe(true);
     expect(titles.some((t: string) => t.includes('Teteros'))).toBe(true);
     expect(titles.some((t: string) => t.includes('Estimulación'))).toBe(true);
+
+    const stroller = payload.gifts.find((g: { id: string }) => g.id === '11111111-1111-4111-8111-111111111101');
+    const colecho = payload.gifts.find((g: { id: string }) => g.id === '11111111-1111-4111-8111-111111111102');
+    const carseat = payload.gifts.find((g: { id: string }) => g.id === '11111111-1111-4111-8111-111111111103');
+    expect(stroller.targetAmount).toBe(890000);
+    expect(colecho.targetAmount).toBe(600000);
+    expect(carseat.targetAmount).toBe(550000);
+
+    for (const g of payload.gifts as { imageUrl: string }[]) {
+      const rel = g.imageUrl.replace(/^\/+/, '');
+      const boyFile = path.join(process.cwd(), 'public', rel);
+      const girlRel = rel.replace(/^illustrations\//, 'illustrations/girl/');
+      const girlFile = path.join(process.cwd(), 'public', girlRel);
+      await expect(fs.stat(boyFile)).resolves.toBeTruthy();
+      await expect(fs.stat(girlFile)).resolves.toBeTruthy();
+    }
   });
 
   it('impide aportar de más a un regalo lleno y divide correctamente el sobrante entre regalos', async () => {
     const monitorGiftId = '11111111-1111-4111-8111-111111111109'; // Meta: 420.000
-    const carrierGiftId = '11111111-1111-4111-8111-111111111110'; // Meta: 480.000
+    const carrierGiftId = '11111111-1111-4111-8111-111111111118'; // Silla de Comer Evolutiva, Meta: 380.000
 
     // 1. Aporte inicial de 350.000 al monitor (quedan 70.000)
     const firstRes = await rsvpPost(
@@ -636,8 +660,8 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
     );
     expect(fifthRes.status).toBe(409);
 
-    // Conserva los 17 productos pero oculta links recomendados en la API pública y UI
-    expect(midBootstrap.gifts).toHaveLength(17);
+    // Conserva los 28 productos curados pero oculta links recomendados en la API pública y UI
+    expect(midBootstrap.gifts).toHaveLength(28);
     expect(midBootstrap.gifts.every((g) => g.referenceUrl === null)).toBe(true);
 
     const cardSource = await fs.readFile(

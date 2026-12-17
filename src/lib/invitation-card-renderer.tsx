@@ -3,8 +3,21 @@ import path from 'node:path';
 import React from 'react';
 import { ImageResponse } from 'next/og';
 import QRCode from 'qrcode';
+import {
+  getAlphabetFolder,
+  getGlyphAspectRatio,
+  getLetterTilt,
+  resolveAlphabetGlyph,
+  type AlphabetFolder,
+} from './alphabet-sprites';
 import { formatEventDate } from './format';
 import type { BalloonStyle, FontPreset, PublicBootstrapPayload, ThemeVariant } from './types';
+
+export interface CardStyleOverrides {
+  themeVariant?: ThemeVariant;
+  balloonStyle?: BalloonStyle;
+  fontPreset?: FontPreset;
+}
 
 interface LoadedFonts {
   fredoka600: Buffer;
@@ -22,6 +35,7 @@ interface ThemeImageAssets {
 
 let cachedFontsPromise: Promise<LoadedFonts> | null = null;
 const cachedAssetsMap = new Map<ThemeVariant, Promise<ThemeImageAssets>>();
+const cachedSpriteMap = new Map<string, Promise<string | null>>();
 
 function loadFonts(): Promise<LoadedFonts> {
   if (!cachedFontsPromise) {
@@ -73,6 +87,42 @@ function getThemeOgAssets(theme: ThemeVariant): Promise<ThemeImageAssets> {
   return promise;
 }
 
+function getSpriteDataUri(folder: AlphabetFolder, key: string): Promise<string | null> {
+  const cacheKey = `${folder}/${key}`;
+  const existing = cachedSpriteMap.get(cacheKey);
+  if (existing) return existing;
+
+  const filePath = path.join(process.cwd(), 'public', 'alphabets', folder, `${key}.png`);
+  const promise = fs
+    .readFile(filePath)
+    .then((buf) => `data:image/png;base64,${buf.toString('base64')}`)
+    .catch(() => null);
+
+  cachedSpriteMap.set(cacheKey, promise);
+  return promise;
+}
+
+async function loadSpritesForText(
+  text: string,
+  folder: AlphabetFolder,
+): Promise<Map<string, string>> {
+  const keys = new Set<string>();
+  for (const ch of Array.from(text)) {
+    const resolved = resolveAlphabetGlyph(ch);
+    if (resolved.key) {
+      keys.add(resolved.key);
+    }
+  }
+  const map = new Map<string, string>();
+  await Promise.all(
+    Array.from(keys).map(async (key) => {
+      const uri = await getSpriteDataUri(folder, key);
+      if (uri) map.set(key, uri);
+    }),
+  );
+  return map;
+}
+
 function fitFontSize(text: string, maxPx: number, minPx: number, softLimit: number): number {
   const len = text.trim().length;
   if (len <= softLimit) return maxPx;
@@ -95,48 +145,10 @@ interface CardPalette {
   pillBorder: string;
   pillText: string;
   ctaGradient: string;
-  balloons: Array<{ bg: string; border: string; text: string; shadow: string }>;
 }
 
-function getCardPalette(theme: ThemeVariant, balloonStyle: BalloonStyle): CardPalette {
+function getCardPalette(theme: ThemeVariant): CardPalette {
   if (theme === 'girl') {
-    const balloons =
-      balloonStyle === 'foil_3d'
-        ? [
-            {
-              bg: 'linear-gradient(155deg, #ffd8e8 0%, #e16d9e 58%, #ad3b6c 100%)',
-              border: '#ffffff',
-              text: '#ffffff',
-              shadow: '0 6px 14px rgba(173, 59, 108, 0.35)',
-            },
-            {
-              bg: 'linear-gradient(155deg, #fde8bc 0%, #dfa858 58%, #b57b2a 100%)',
-              border: '#fffaf0',
-              text: '#ffffff',
-              shadow: '0 6px 14px rgba(181, 123, 42, 0.32)',
-            },
-          ]
-        : [
-            {
-              bg: 'linear-gradient(160deg, #fff3f8 0%, #f7b8d3 55%, #e07aa6 100%)',
-              border: '#ffffff',
-              text: '#4e1d35',
-              shadow: '0 5px 12px rgba(181, 72, 118, 0.25)',
-            },
-            {
-              bg: 'linear-gradient(160deg, #fff8ed 0%, #f7d9a8 55%, #e2af6a 100%)',
-              border: '#ffffff',
-              text: '#5a3915',
-              shadow: '0 5px 12px rgba(184, 127, 53, 0.22)',
-            },
-            {
-              bg: 'linear-gradient(160deg, #f7f2ff 0%, #d8c2f4 55%, #ab88dc 100%)',
-              border: '#ffffff',
-              text: '#39215c',
-              shadow: '0 5px 12px rgba(139, 98, 194, 0.22)',
-            },
-          ];
-
     return {
       bgGradient: 'linear-gradient(135deg, #fce8f1 0%, #fdf8fa 55%, #f9dce9 100%)',
       outerBorder: '#f1a9c7',
@@ -152,46 +164,8 @@ function getCardPalette(theme: ThemeVariant, balloonStyle: BalloonStyle): CardPa
       pillBorder: '#efd09b',
       pillText: '#6f4b1d',
       ctaGradient: 'linear-gradient(135deg, #d96b98 0%, #c65685 60%, #e78ab0 100%)',
-      balloons,
     };
   }
-
-  const balloons =
-    balloonStyle === 'foil_3d'
-      ? [
-          {
-            bg: 'linear-gradient(155deg, #bce2fc 0%, #569fd9 58%, #2e6fa7 100%)',
-            border: '#ffffff',
-            text: '#ffffff',
-            shadow: '0 6px 14px rgba(46, 111, 167, 0.36)',
-          },
-          {
-            bg: 'linear-gradient(155deg, #fce8b2 0%, #dfaa52 58%, #b37924 100%)',
-            border: '#fffaf0',
-            text: '#ffffff',
-            shadow: '0 6px 14px rgba(179, 121, 36, 0.32)',
-          },
-        ]
-      : [
-          {
-            bg: 'linear-gradient(160deg, #eff8ff 0%, #9fd0f2 55%, #68aadf 100%)',
-            border: '#ffffff',
-            text: '#1c3b57',
-            shadow: '0 5px 12px rgba(61, 127, 180, 0.25)',
-          },
-          {
-            bg: 'linear-gradient(160deg, #fff9ec 0%, #f5daa0 55%, #dfb065 100%)',
-            border: '#ffffff',
-            text: '#583b16',
-            shadow: '0 5px 12px rgba(184, 127, 53, 0.22)',
-          },
-          {
-            bg: 'linear-gradient(160deg, #edf9f5 0%, #a8dcc9 55%, #6cb39a 100%)',
-            border: '#ffffff',
-            text: '#1d4739',
-            shadow: '0 5px 12px rgba(94, 158, 136, 0.22)',
-          },
-        ];
 
   return {
     bgGradient: 'linear-gradient(135deg, #e3f2fc 0%, #fbf9f4 55%, #d9ecfa 100%)',
@@ -208,7 +182,6 @@ function getCardPalette(theme: ThemeVariant, balloonStyle: BalloonStyle): CardPa
     pillBorder: '#e9c68a',
     pillText: '#6f4b1d',
     ctaGradient: 'linear-gradient(135deg, #5a9fd4 0%, #4b8ec4 60%, #74b3e3 100%)',
-    balloons,
   };
 }
 
@@ -251,29 +224,32 @@ function resolveDisplayFontFamily(preset: FontPreset): string {
   return preset === 'baloo2' ? 'Baloo2' : 'Fredoka';
 }
 
-function renderBalloonName(params: {
+function renderSpriteBalloonName(params: {
   name: string;
+  folder: AlphabetFolder;
+  spriteMap: Map<string, string>;
   palette: CardPalette;
   displayFont: string;
   compact: boolean;
 }) {
-  const { name, palette, displayFont, compact } = params;
+  const { name, folder, spriteMap, palette, displayFont, compact } = params;
   const words = name.trim().replace(/\s+/g, ' ').split(' ').filter(Boolean);
   const totalChars = words.reduce((sum, w) => sum + w.length, 0);
 
-  const boxW = compact
-    ? totalChars > 24
-      ? 30
-      : totalChars > 18
-        ? 34
-        : 40
-    : totalChars > 24
-      ? 42
-      : totalChars > 18
-        ? 48
-        : 54;
-  const boxH = Math.round(boxW * 1.18);
-  const fontSize = Math.round(boxW * 0.68);
+  const letterH = compact
+    ? totalChars > 26
+      ? 36
+      : totalChars > 20
+        ? 42
+        : 48
+    : totalChars > 26
+      ? 48
+      : totalChars > 20
+        ? 56
+        : 64;
+
+  const accentColor =
+    folder === 'foil' ? '#c98e2b' : palette.accent;
 
   let charCounter = 0;
 
@@ -284,8 +260,8 @@ function renderBalloonName(params: {
         flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: compact ? 'flex-start' : 'center',
-        gap: compact ? '10px' : '14px',
-        rowGap: compact ? '8px' : '10px',
+        gap: compact ? '14px' : '18px',
+        rowGap: compact ? '10px' : '12px',
       }}
     >
       {words.map((word, wIdx) => (
@@ -294,50 +270,84 @@ function renderBalloonName(params: {
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: compact ? '3px' : '4px',
           }}
         >
           {Array.from(word).map((char, cIdx) => {
             const idx = charCounter;
             charCounter += 1;
-            const entry = palette.balloons[idx % palette.balloons.length];
-            const tilt = ((idx % 5) - 2) * 2;
+            const resolved = resolveAlphabetGlyph(char);
+            const tilt = getLetterTilt(idx);
+
+            if (!resolved.key || !spriteMap.get(resolved.key)) {
+              return (
+                <div
+                  key={`${wIdx}-${cIdx}-${char}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: displayFont,
+                    fontSize: `${Math.round(letterH * 0.72)}px`,
+                    fontWeight: 700,
+                    color: palette.accent,
+                    transform: `rotate(${tilt.rotate}deg)`,
+                    paddingLeft: '2px',
+                    paddingRight: '2px',
+                  }}
+                >
+                  {resolved.fallbackChar}
+                </div>
+              );
+            }
+
+            const uri = spriteMap.get(resolved.key)!;
+            const ratio = getGlyphAspectRatio(folder, resolved.key);
+            const letterW = Math.max(12, Math.round(letterH * ratio));
 
             return (
               <div
                 key={`${wIdx}-${cIdx}-${char}`}
                 style={{
                   display: 'flex',
+                  position: 'relative',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  position: 'relative',
-                  width: `${boxW}px`,
-                  height: `${boxH}px`,
-                  borderRadius: '22px',
-                  background: entry.bg,
-                  border: `2px solid ${entry.border}`,
-                  boxShadow: entry.shadow,
-                  color: entry.text,
-                  fontFamily: displayFont,
-                  fontSize: `${fontSize}px`,
-                  fontWeight: 700,
-                  lineHeight: 1,
-                  transform: `rotate(${tilt}deg)`,
+                  width: `${letterW}px`,
+                  height: `${letterH}px`,
+                  marginLeft: cIdx === 0 ? '0px' : compact ? '-2px' : '-3px',
+                  transform: `translateY(${tilt.yOffset}px) rotate(${tilt.rotate}deg)`,
                 }}
               >
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '4px',
-                    left: '7px',
-                    width: `${Math.round(boxW * 0.3)}px`,
-                    height: `${Math.round(boxH * 0.16)}px`,
-                    borderRadius: '999px',
-                    background: 'rgba(255, 255, 255, 0.58)',
-                    display: 'flex',
-                  }}
+                {resolved.accent ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      position: 'absolute',
+                      top: compact ? '-11px' : '-14px',
+                      left: '0px',
+                      width: `${letterW}px`,
+                      justifyContent: 'center',
+                      fontFamily: displayFont,
+                      fontSize: compact ? '16px' : '20px',
+                      fontWeight: 700,
+                      color: accentColor,
+                      lineHeight: 1,
+                    }}
+                  >
+                    {resolved.accent === 'tilde'
+                      ? '~'
+                      : resolved.accent === 'umlaut'
+                        ? '¨'
+                        : '´'}
+                  </div>
+                ) : null}
+                <img
+                  src={uri}
+                  alt=""
+                  width={letterW}
+                  height={letterH}
+                  style={{ objectFit: 'contain' }}
                 />
-                {char}
               </div>
             );
           })}
@@ -354,14 +364,23 @@ function renderBalloonName(params: {
 export async function renderOgInvitationImage(
   bootstrap: PublicBootstrapPayload,
   guestOverride?: string | null,
+  overrides?: CardStyleOverrides,
 ): Promise<ImageResponse> {
   const { settings, group } = bootstrap;
-  const theme: ThemeVariant = settings.themeVariant ?? 'boy';
-  const balloonStyle: BalloonStyle = settings.balloonStyle ?? 'watercolor_bubble';
-  const displayFont = resolveDisplayFontFamily(settings.fontPreset ?? 'fredoka');
+  const theme: ThemeVariant = overrides?.themeVariant ?? settings.themeVariant ?? 'boy';
+  const balloonStyle: BalloonStyle =
+    overrides?.balloonStyle ?? settings.balloonStyle ?? 'watercolor_bubble';
+  const displayFont = resolveDisplayFontFamily(
+    overrides?.fontPreset ?? settings.fontPreset ?? 'fredoka',
+  );
+  const folder = getAlphabetFolder(balloonStyle);
 
-  const [assets, fonts] = await Promise.all([getThemeOgAssets(theme), loadFonts()]);
-  const palette = getCardPalette(theme, balloonStyle);
+  const [assets, fonts, spriteMap] = await Promise.all([
+    getThemeOgAssets(theme),
+    loadFonts(),
+    loadSpritesForText(settings.babyName, folder),
+  ]);
+  const palette = getCardPalette(theme);
 
   const recipientLabel = guestOverride?.trim()
     ? guestOverride.trim()
@@ -455,7 +474,7 @@ export async function renderOgInvitationImage(
             {/* Columna izquierda: cigüeña + nube */}
             <div
               style={{
-                width: '38%',
+                width: '37%',
                 height: '100%',
                 display: 'flex',
                 flexDirection: 'column',
@@ -480,8 +499,8 @@ export async function renderOgInvitationImage(
               <img
                 src={assets.storkDataUri}
                 alt=""
-                width={390}
-                height={315}
+                width={385}
+                height={310}
                 style={{
                   position: 'relative',
                   objectFit: 'contain',
@@ -492,7 +511,7 @@ export async function renderOgInvitationImage(
             {/* Columna derecha: toda la info sin puntos suspensivos */}
             <div
               style={{
-                width: '62%',
+                width: '63%',
                 height: '100%',
                 display: 'flex',
                 flexDirection: 'column',
@@ -526,15 +545,17 @@ export async function renderOgInvitationImage(
                   fontSize: '22px',
                   color: palette.goldText,
                   fontWeight: 600,
-                  marginBottom: '6px',
+                  marginBottom: '8px',
                 }}
               >
                 Baby Shower de
               </div>
 
-              <div style={{ display: 'flex', marginBottom: '12px' }}>
-                {renderBalloonName({
+              <div style={{ display: 'flex', marginBottom: '14px', paddingTop: '4px' }}>
+                {renderSpriteBalloonName({
                   name: settings.babyName,
+                  folder,
+                  spriteMap,
                   palette,
                   displayFont,
                   compact: true,
@@ -625,14 +646,23 @@ export async function renderFullInvitationCard(
   bootstrap: PublicBootstrapPayload,
   inviteUrl: string,
   guestOverride?: string | null,
+  overrides?: CardStyleOverrides,
 ): Promise<ImageResponse> {
   const { settings, group } = bootstrap;
-  const theme: ThemeVariant = settings.themeVariant ?? 'boy';
-  const balloonStyle: BalloonStyle = settings.balloonStyle ?? 'watercolor_bubble';
-  const displayFont = resolveDisplayFontFamily(settings.fontPreset ?? 'fredoka');
+  const theme: ThemeVariant = overrides?.themeVariant ?? settings.themeVariant ?? 'boy';
+  const balloonStyle: BalloonStyle =
+    overrides?.balloonStyle ?? settings.balloonStyle ?? 'watercolor_bubble';
+  const displayFont = resolveDisplayFontFamily(
+    overrides?.fontPreset ?? settings.fontPreset ?? 'fredoka',
+  );
+  const folder = getAlphabetFolder(balloonStyle);
 
-  const [assets, fonts] = await Promise.all([getThemeOgAssets(theme), loadFonts()]);
-  const palette = getCardPalette(theme, balloonStyle);
+  const [assets, fonts, spriteMap] = await Promise.all([
+    getThemeOgAssets(theme),
+    loadFonts(),
+    loadSpritesForText(settings.babyName, folder),
+  ]);
+  const palette = getCardPalette(theme);
 
   const qrSvg = await QRCode.toString(inviteUrl, {
     type: 'svg',
@@ -683,7 +713,6 @@ export async function renderFullInvitationCard(
           padding: '28px',
         }}
       >
-        {/* Nubes decorativas acuarela */}
         <img
           src={assets.cloudTwoDataUri}
           alt=""
@@ -724,7 +753,6 @@ export async function renderFullInvitationCard(
           }}
         />
 
-        {/* Marco exterior */}
         <div
           style={{
             width: '100%',
@@ -736,7 +764,6 @@ export async function renderFullInvitationCard(
             background: 'rgba(255, 253, 249, 0.62)',
           }}
         >
-          {/* Marco interior */}
           <div
             style={{
               width: '100%',
@@ -752,7 +779,7 @@ export async function renderFullInvitationCard(
                 'linear-gradient(180deg, rgba(255,255,255,0.88) 0%, rgba(252,253,255,0.82) 100%)',
             }}
           >
-            {/* 1. Insignia superior personalizada */}
+            {/* 1. Insignia superior + cigüeña */}
             <div
               style={{
                 display: 'flex',
@@ -780,7 +807,6 @@ export async function renderFullInvitationCard(
                 {badgeText}
               </div>
 
-              {/* Cigüeña centrada */}
               <div
                 style={{
                   display: 'flex',
@@ -788,8 +814,8 @@ export async function renderFullInvitationCard(
                   justifyContent: 'center',
                   position: 'relative',
                   width: '100%',
-                  height: '295px',
-                  marginTop: '10px',
+                  height: '285px',
+                  marginTop: '8px',
                 }}
               >
                 <img
@@ -807,8 +833,8 @@ export async function renderFullInvitationCard(
                 <img
                   src={assets.storkDataUri}
                   alt=""
-                  width={360}
-                  height={285}
+                  width={350}
+                  height={275}
                   style={{
                     position: 'relative',
                     objectFit: 'contain',
@@ -817,7 +843,7 @@ export async function renderFullInvitationCard(
               </div>
             </div>
 
-            {/* 2. Nombre del bebé en globos + papás + frase completa */}
+            {/* 2. Nombre del bebé con sprites inclinados + papás + frase completa */}
             <div
               style={{
                 display: 'flex',
@@ -834,7 +860,7 @@ export async function renderFullInvitationCard(
                   fontSize: '30px',
                   fontWeight: 600,
                   color: palette.goldText,
-                  marginBottom: '10px',
+                  marginBottom: '12px',
                 }}
               >
                 Te invitamos al Baby Shower de
@@ -845,11 +871,14 @@ export async function renderFullInvitationCard(
                   display: 'flex',
                   justifyContent: 'center',
                   width: '100%',
-                  marginBottom: '16px',
+                  marginBottom: '18px',
+                  paddingTop: '6px',
                 }}
               >
-                {renderBalloonName({
+                {renderSpriteBalloonName({
                   name: settings.babyName,
+                  folder,
+                  spriteMap,
                   palette,
                   displayFont,
                   compact: false,
@@ -968,13 +997,20 @@ export async function renderFullInvitationCard(
                   </div>
 
                   {settings.nequiNumber ? (
-                    <div style={{ display: 'flex', fontSize: '15px', fontWeight: 700, color: palette.accent, marginTop: '2px' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        fontSize: '15px',
+                        fontWeight: 700,
+                        color: palette.accent,
+                        marginTop: '2px',
+                      }}
+                    >
                       Nequi / Llave Bre-B: {settings.nequiNumber}
                     </div>
                   ) : null}
                 </div>
 
-                {/* Código QR hacia el enlace de invitación */}
                 <div
                   style={{
                     display: 'flex',
@@ -1008,7 +1044,6 @@ export async function renderFullInvitationCard(
                 </div>
               </div>
 
-              {/* Nota cálida y humilde para regalos / lluvia de sobres */}
               <div
                 style={{
                   display: 'flex',

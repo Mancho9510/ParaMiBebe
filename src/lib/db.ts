@@ -97,6 +97,59 @@ function getDataFilePath(): string {
   return path.join(process.cwd(), '.data', 'baby-shower-db.json');
 }
 
+function getAppearanceOverridePath(): string {
+  if (process.env.BABY_SHOWER_DATA_FILE?.trim()) {
+    return `${process.env.BABY_SHOWER_DATA_FILE.trim()}.appearance.json`;
+  }
+  if (process.env.VERCEL === '1') {
+    return path.join(os.tmpdir(), 'baby-shower-appearance-override.json');
+  }
+  return path.join(process.cwd(), '.data', 'appearance-override.json');
+}
+
+interface AppearanceOverride {
+  themeVariant?: 'boy' | 'girl';
+  balloonStyle?: 'watercolor_bubble' | 'foil_3d';
+  fontPreset?: 'fredoka' | 'baloo2';
+  giftGratitudeNote?: string;
+}
+
+let memoryAppearanceOverride: AppearanceOverride = {};
+
+async function readAppearanceOverride(): Promise<AppearanceOverride> {
+  try {
+    const raw = await fs.readFile(getAppearanceOverridePath(), 'utf8');
+    const clean = raw.replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(clean) as AppearanceOverride;
+    memoryAppearanceOverride = parsed;
+    return parsed;
+  } catch {
+    return memoryAppearanceOverride;
+  }
+}
+
+async function writeAppearanceOverride(
+  patch: AppearanceOverride,
+): Promise<AppearanceOverride> {
+  const current = await readAppearanceOverride();
+  const next: AppearanceOverride = { ...current };
+  if (patch.themeVariant !== undefined) next.themeVariant = patch.themeVariant;
+  if (patch.balloonStyle !== undefined) next.balloonStyle = patch.balloonStyle;
+  if (patch.fontPreset !== undefined) next.fontPreset = patch.fontPreset;
+  if (patch.giftGratitudeNote !== undefined) {
+    next.giftGratitudeNote = patch.giftGratitudeNote;
+  }
+  memoryAppearanceOverride = next;
+  const target = getAppearanceOverridePath();
+  try {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, JSON.stringify(next, null, 2), 'utf8');
+  } catch {
+    // Mantener respaldo en memoria si el filesystem es de solo lectura
+  }
+  return next;
+}
+
 export function createInitialSeedState(): DatabaseState {
   const now = new Date().toISOString();
   return {
@@ -753,8 +806,26 @@ async function loadDatabaseState(): Promise<DatabaseState> {
   }
 
   const fallbackSeed = createInitialSeedState();
+  let mappedSettings = settingsRes.data
+    ? mapSettingsFromDb(settingsRes.data)
+    : fallbackSeed.settings;
+
+  const hasMigration006Columns = Boolean(
+    settingsRes.data && 'theme_variant' in settingsRes.data,
+  );
+  if (!hasMigration006Columns) {
+    const override = await readAppearanceOverride();
+    mappedSettings = {
+      ...mappedSettings,
+      themeVariant: override.themeVariant ?? mappedSettings.themeVariant,
+      balloonStyle: override.balloonStyle ?? mappedSettings.balloonStyle,
+      fontPreset: override.fontPreset ?? mappedSettings.fontPreset,
+      giftGratitudeNote: override.giftGratitudeNote ?? mappedSettings.giftGratitudeNote,
+    };
+  }
+
   return {
-    settings: settingsRes.data ? mapSettingsFromDb(settingsRes.data) : fallbackSeed.settings,
+    settings: mappedSettings,
     groups: (groupsRes.data || []).map(mapGroupFromDb),
     gifts: (giftsRes.data || []).map(mapGiftFromDb),
     rsvps: (rsvpsRes.data || []).map(mapRsvpFromDb),
@@ -1367,9 +1438,26 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
 export async function getAdminDashboard(): Promise<AdminDashboardPayload> {
   const state = await loadDatabaseState();
   const { usingDefaultPassword } = getAdminPasswordConfig();
+  let migration006Pending = false;
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = getSupabaseAdmin();
+      const { data } = await supabase
+        .from('event_settings')
+        .select('*')
+        .eq('id', 'default')
+        .maybeSingle();
+      if (data && !('theme_variant' in data)) {
+        migration006Pending = true;
+      }
+    } catch {
+      migration006Pending = false;
+    }
+  }
   return {
     ...state,
     storageMode: isSupabaseConfigured() ? 'supabase' : 'local-json',
+    migration006Pending,
     usingDefaultPassword,
   };
 }
@@ -1747,7 +1835,15 @@ export async function updateEventSettings(patch: SettingsPatchInput): Promise<Ev
     .select('*')
     .single();
 
+  let usedAppearanceFallback = false;
   if (error && isMissingColumnError(error)) {
+    usedAppearanceFallback = true;
+    const savedOverride = await writeAppearanceOverride({
+      themeVariant: patch.themeVariant,
+      balloonStyle: patch.balloonStyle,
+      fontPreset: patch.fontPreset,
+      giftGratitudeNote: patch.giftGratitudeNote,
+    });
     const fallbackPatch = { ...dbPatch };
     delete fallbackPatch.theme_variant;
     delete fallbackPatch.balloon_style;
@@ -1761,10 +1857,31 @@ export async function updateEventSettings(patch: SettingsPatchInput): Promise<Ev
       .single();
     data = retry.data;
     error = retry.error;
+    if (!error && data) {
+      const mapped = mapSettingsFromDb(data);
+      return {
+        ...mapped,
+        themeVariant: savedOverride.themeVariant ?? mapped.themeVariant,
+        balloonStyle: savedOverride.balloonStyle ?? mapped.balloonStyle,
+        fontPreset: savedOverride.fontPreset ?? mapped.fontPreset,
+        giftGratitudeNote: savedOverride.giftGratitudeNote ?? mapped.giftGratitudeNote,
+      };
+    }
   }
 
   if (error) throw new Error(error.message);
-  return mapSettingsFromDb(data);
+  const mapped = mapSettingsFromDb(data);
+  if (usedAppearanceFallback) {
+    const override = await readAppearanceOverride();
+    return {
+      ...mapped,
+      themeVariant: override.themeVariant ?? mapped.themeVariant,
+      balloonStyle: override.balloonStyle ?? mapped.balloonStyle,
+      fontPreset: override.fontPreset ?? mapped.fontPreset,
+      giftGratitudeNote: override.giftGratitudeNote ?? mapped.giftGratitudeNote,
+    };
+  }
+  return mapped;
 }
 
 export async function createGroup(input: GroupInput): Promise<InvitationGroup> {

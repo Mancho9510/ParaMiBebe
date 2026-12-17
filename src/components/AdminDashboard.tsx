@@ -54,6 +54,7 @@ import type {
   ThemeVariant,
 } from '@/lib/types';
 import { AdminInviteesTab } from './AdminInviteesTab';
+import { BalloonNameHeading } from './BalloonNameHeading';
 import { CloudWishesMural } from './CloudWishesMural';
 
 interface AdminDashboardProps {
@@ -772,9 +773,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   React.useEffect(() => {
     if (!data?.settings) return;
-    document.documentElement.dataset.theme = data.settings.themeVariant ?? 'boy';
-    document.documentElement.dataset.font = data.settings.fontPreset ?? 'fredoka';
-  }, [data?.settings]);
+    document.documentElement.dataset.theme = themeVariant;
+    document.documentElement.dataset.font = fontPreset;
+  }, [data?.settings, themeVariant, fontPreset]);
 
   if (!authenticated || !data) {
     return (
@@ -874,6 +875,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </div>
         </header>
+
+        {data.migration006Pending && (
+          <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 flex items-start gap-3 text-xs sm:text-sm text-[#23394d]">
+            <Sparkles className="w-5 h-5 text-[#5a9fd4] shrink-0 mt-0.5" />
+            <div>
+              <strong>Estilos guardados en respaldo local:</strong> Tu proyecto de Supabase aún no tiene las columnas de la migración <code>006</code>. Puedes cambiar tema y estilo de globos aquí sin problema (funcionarán de inmediato), y cuando subas a producción ejecuta <code>supabase/migrations/006_saas_themes_invitees_privacy_pools.sql</code> en el SQL Editor de Supabase.
+            </div>
+          </div>
+        )}
 
         {data.usingDefaultPassword && (
           <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs sm:text-sm text-amber-900">
@@ -2218,14 +2228,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
                     Estilo de globos del nombre del bebé
                   </label>
-                  <select
-                    value={balloonStyle}
-                    onChange={(e) => setBalloonStyle(e.target.value as BalloonStyle)}
-                    className="cloud-input text-sm"
-                  >
-                    <option value="watercolor_bubble">Burbuja acuarela suave (Recomendado)</option>
-                    <option value="foil_3d">Globo 3D Foil brillante</option>
-                  </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setBalloonStyle('watercolor_bubble')}
+                      className={`p-3 rounded-2xl border text-left cursor-pointer transition-all flex items-center gap-3 ${
+                        balloonStyle === 'watercolor_bubble'
+                          ? 'bg-sky-50/90 border-[#5a9fd4] ring-2 ring-[#5a9fd4]/25'
+                          : 'bg-white border-sky-100 hover:border-sky-300'
+                      }`}
+                    >
+                      <div className="flex items-center shrink-0">
+                        <img
+                          src="/alphabets/watercolor/A.png"
+                          alt=""
+                          className="h-9 w-auto -rotate-6"
+                        />
+                        <img
+                          src="/alphabets/watercolor/B.png"
+                          alt=""
+                          className="h-9 w-auto rotate-6 -ml-1"
+                        />
+                        <img
+                          src="/alphabets/watercolor/C.png"
+                          alt=""
+                          className="h-9 w-auto -rotate-3 -ml-1"
+                        />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-[#23394d]">Acuarela Burbuja</p>
+                        <p className="text-[11px] text-[#4e677d]">Suave y pastel</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setBalloonStyle('foil_3d')}
+                      className={`p-3 rounded-2xl border text-left cursor-pointer transition-all flex items-center gap-3 ${
+                        balloonStyle === 'foil_3d'
+                          ? 'bg-[#fbf5ea] border-[#d8a35d] ring-2 ring-[#d8a35d]/25'
+                          : 'bg-white border-sky-100 hover:border-sky-300'
+                      }`}
+                    >
+                      <div className="flex items-center shrink-0">
+                        <img
+                          src="/alphabets/foil/A.png"
+                          alt=""
+                          className="h-9 w-auto -rotate-6"
+                        />
+                        <img
+                          src="/alphabets/foil/B.png"
+                          alt=""
+                          className="h-9 w-auto rotate-6 -ml-1"
+                        />
+                        <img
+                          src="/alphabets/foil/C.png"
+                          alt=""
+                          className="h-9 w-auto -rotate-3 -ml-1"
+                        />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-[#23394d]">Globos 3D Foil</p>
+                        <p className="text-[11px] text-[#4e677d]">Metálico inflado</p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Vista previa interactiva instantánea del nombre */}
+                <div className="sm:col-span-2 p-4 rounded-2xl bg-sky-50/55 border border-sky-200/80 text-center space-y-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#3d7fb4]">
+                    Vista previa en vivo del título ({balloonStyle === 'foil_3d' ? 'Globos 3D Foil' : 'Acuarela Burbuja'})
+                  </p>
+                  <BalloonNameHeading
+                    key={`${balloonStyle}-${themeVariant}-${babyName}`}
+                    name={babyName || data.settings.babyName}
+                    themeVariant={themeVariant}
+                    balloonStyle={balloonStyle}
+                    baseDelay={0.05}
+                    compact
+                  />
                 </div>
 
                 <div>
@@ -2426,7 +2508,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </p>
                   <div className="rounded-2xl overflow-hidden border border-sky-200 bg-white shadow-sm">
                     <img
-                      src={`/api/og/invitacion?v=${encodeURIComponent(data.settings.updatedAt)}`}
+                      src={`/api/og/invitacion?theme=${encodeURIComponent(themeVariant)}&balloon=${encodeURIComponent(balloonStyle)}&font=${encodeURIComponent(fontPreset)}&v=${encodeURIComponent(data.settings.updatedAt)}`}
                       alt="Vista previa Open Graph 1200x630"
                       className="w-full h-auto block"
                     />
@@ -2439,13 +2521,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </p>
                   <div className="max-w-[260px] rounded-2xl overflow-hidden border border-sky-200 bg-white shadow-sm">
                     <img
-                      src={`/api/invitacion/tarjeta?v=${encodeURIComponent(data.settings.updatedAt)}`}
+                      src={`/api/invitacion/tarjeta?theme=${encodeURIComponent(themeVariant)}&balloon=${encodeURIComponent(balloonStyle)}&font=${encodeURIComponent(fontPreset)}&v=${encodeURIComponent(data.settings.updatedAt)}`}
                       alt="Vista previa Tarjeta completa 1080x1350"
                       className="w-full h-auto block"
                     />
                   </div>
                   <a
-                    href={`/api/invitacion/tarjeta?download=1&v=${encodeURIComponent(data.settings.updatedAt)}`}
+                    href={`/api/invitacion/tarjeta?download=1&theme=${encodeURIComponent(themeVariant)}&balloon=${encodeURIComponent(balloonStyle)}&font=${encodeURIComponent(fontPreset)}&v=${encodeURIComponent(data.settings.updatedAt)}`}
                     className="btn-cloud-secondary !min-h-[38px] text-xs inline-flex"
                   >
                     <Download className="w-3.5 h-3.5 text-[#5a9fd4]" />

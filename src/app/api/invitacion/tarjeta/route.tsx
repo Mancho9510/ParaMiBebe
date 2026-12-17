@@ -1,6 +1,9 @@
 import type { NextRequest } from 'next/server';
 import { getBootstrapData } from '@/lib/db';
-import { renderFullInvitationCard } from '@/lib/invitation-card-renderer';
+import {
+  renderFullInvitationCard,
+  type CardStyleOverrides,
+} from '@/lib/invitation-card-renderer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,10 +22,25 @@ function resolveBaseOrigin(request: NextRequest): string {
   return request.nextUrl.origin;
 }
 
+function parseStyleOverrides(searchParams: URLSearchParams): CardStyleOverrides {
+  const theme = searchParams.get('theme');
+  const balloon = searchParams.get('balloon');
+  const font = searchParams.get('font');
+
+  return {
+    themeVariant: theme === 'boy' || theme === 'girl' ? theme : undefined,
+    balloonStyle:
+      balloon === 'watercolor_bubble' || balloon === 'foil_3d' ? balloon : undefined,
+    fontPreset: font === 'fredoka' || font === 'baloo2' ? font : undefined,
+  };
+}
+
 export async function GET(request: NextRequest) {
-  const grupo = request.nextUrl.searchParams.get('grupo');
-  const guest = request.nextUrl.searchParams.get('guest');
-  const download = request.nextUrl.searchParams.get('download') === '1';
+  const params = request.nextUrl.searchParams;
+  const grupo = params.get('grupo');
+  const guest = params.get('guest');
+  const download = params.get('download') === '1';
+  const overrides = parseStyleOverrides(params);
 
   const bootstrap = await getBootstrapData(grupo);
   const baseOrigin = resolveBaseOrigin(request);
@@ -30,7 +48,12 @@ export async function GET(request: NextRequest) {
     ? `${baseOrigin}/invitacion/${encodeURIComponent(bootstrap.group.slug)}`
     : baseOrigin;
 
-  const imageResponse = await renderFullInvitationCard(bootstrap, inviteUrl, guest);
+  const imageResponse = await renderFullInvitationCard(
+    bootstrap,
+    inviteUrl,
+    guest,
+    overrides,
+  );
 
   if (download) {
     const slugPart = (guest || bootstrap.group?.slug || 'invitacion')

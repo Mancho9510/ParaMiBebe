@@ -323,5 +323,6 @@ export interface AdminDashboardPayload {
   groupPools: GroupPoolRecord[];
   groupPoolPledges: GroupPoolPledgeRecord[];
   storageMode: 'supabase' | 'local-json';
+  migration006Pending?: boolean;
   usingDefaultPassword: boolean;
 }

@@ -1,7 +1,16 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, Calendar, CalendarPlus, Cloud, Download, MapPin, Sparkles } from 'lucide-react';
+import {
+  Bell,
+  Calendar,
+  CalendarPlus,
+  Cloud,
+  Download,
+  ExternalLink,
+  MapPin,
+  Sparkles,
+} from 'lucide-react';
 import {
   buildCalendarDownloadPath,
   buildGoogleCalendarUrl,
@@ -137,19 +146,6 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
                 {[settings.locationName, settings.locationAddress]
                   .filter(Boolean)
                   .join(' — ')}
-                {settings.mapsUrl && (
-                  <>
-                    {' · '}
-                    <a
-                      href={settings.mapsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-bold text-[var(--sky-primary-deep)] hover:underline whitespace-nowrap"
-                    >
-                      Ver en Google Maps
-                    </a>
-                  </>
-                )}
               </span>
             </div>
           )}
@@ -165,6 +161,20 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
         </div>
       </div>
 
+      {/* Botón destacado para abrir la ubicación en Google Maps */}
+      {settings.mapsUrl && (
+        <a
+          href={settings.mapsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn-cloud-secondary !min-h-[44px] sm:!min-h-[46px] text-xs sm:text-sm !px-5 w-full"
+        >
+          <MapPin className="w-4 h-4 text-[#d8a35d] shrink-0" />
+          <span>Ver ubicación en Google Maps</span>
+          <ExternalLink className="w-3.5 h-3.5 text-[var(--sky-primary)] shrink-0" />
+        </a>
+      )}
+
       {/* Aviso de recordatorios automáticos */}
       <div className="px-3 py-1.5 rounded-xl bg-[var(--sky-mist)]/80 border border-[var(--card-border)] flex items-center gap-2 text-[11px] font-semibold text-[var(--ink-soft)]">
         <Bell className="w-3.5 h-3.5 text-[#d8a35d] shrink-0" />
@@ -179,7 +189,7 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
           href={googleCalendarUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className={`btn-cloud-primary ${isIntro ? '!min-h-[42px] text-xs !px-4' : '!min-h-[44px] text-xs sm:text-sm !px-4'} flex-1`}
+          className="btn-cloud-primary !min-h-[46px] text-sm !px-5 flex-1"
         >
           <CalendarPlus className="w-4 h-4 shrink-0" />
           <span>Agendar en Google Calendar</span>
@@ -188,7 +198,7 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
         <a
           href={icsDownloadUrl}
           download="baby-shower.ics"
-          className={`btn-cloud-secondary ${isIntro ? '!min-h-[42px] text-xs !px-4' : '!min-h-[44px] text-xs sm:text-sm !px-4'} sm:w-auto`}
+          className="btn-cloud-secondary !min-h-[46px] text-xs sm:text-sm !px-4 sm:w-auto"
         >
           <Download className="w-4 h-4 text-[var(--sky-primary)] shrink-0" />
           <span>Mi calendario (.ics)</span>

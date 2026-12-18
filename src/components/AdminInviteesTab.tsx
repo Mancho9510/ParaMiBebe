@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   Download,
+  ExternalLink,
   Eye,
   FlaskConical,
   MessageCircle,
@@ -17,8 +18,10 @@ import {
   Upload,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { detectInviteeDuplicates } from '@/lib/family-dedup';
+import { buildWhatsappUrl } from '@/lib/format';
 import {
   buildCardDownloadUrl,
   buildPersonalizedInvitationMessage,
@@ -126,6 +129,15 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   const [testSampleId, setTestSampleId] = useState<string>('');
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
+  const [pendingWhatsapp, setPendingWhatsapp] = useState<{
+    inviteeId: string;
+    inviteeName: string;
+    phone: string;
+    waUrl: string;
+    copiedToClipboard: boolean;
+    downloadedFallback: boolean;
+    markStatus: InviteStatus;
+  } | null>(null);
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
 
@@ -165,10 +177,27 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   );
 
   const resolveInviteLink = (invGroup: InvitationGroup | undefined | null) => {
-    if (!origin) return '';
+    const baseOrigin =
+      origin || (typeof window !== 'undefined' ? window.location.origin : '');
+    if (!baseOrigin) return '';
     return invGroup
-      ? `${origin}/invitacion/${encodeURIComponent(invGroup.slug)}`
-      : origin;
+      ? `${baseOrigin}/invitacion/${encodeURIComponent(invGroup.slug)}`
+      : baseOrigin;
+  };
+
+  const buildDirectWhatsappHref = (
+    inv: InviteeRecord,
+    invGroup: InvitationGroup | undefined | null,
+    overridePhone?: string,
+  ) => {
+    const inviteUrl = resolveInviteLink(invGroup);
+    const message = buildPersonalizedInvitationMessage({
+      inviteeName: inv.fullName,
+      group: invGroup,
+      settings,
+      inviteUrl,
+    });
+    return buildWhatsappUrl(overridePhone || inv.phone, message);
   };
 
   const handleAddSingle = async (e: React.FormEvent) => {
@@ -362,21 +391,37 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
         message,
         fileName: `invitacion-${inv.fullName.toLowerCase().replace(/\s+/g, '-')}.png`,
       });
+      const markStatus = options?.markStatus ?? 'sent';
 
-      await handlePatchInvitee(inv.id, {
-        inviteStatus: options?.markStatus ?? 'sent',
-      });
-
-      if (result.copiedToClipboard) {
-        onNotice(
-          `Tarjeta de ${inv.fullName} copiada al portapapeles y WhatsApp abierto. Solo presiona Ctrl+V en el chat para adjuntar la imagen.`,
-        );
-      } else if (result.downloadedFallback) {
-        onNotice(
-          `Tarjeta de ${inv.fullName} descargada como PNG y WhatsApp abierto. Adjúntala en el chat.`,
-        );
+      if (result.openedWhatsapp) {
+        setPendingWhatsapp(null);
+        await handlePatchInvitee(inv.id, { inviteStatus: markStatus });
+        if (result.copiedToClipboard) {
+          onNotice(
+            `Tarjeta de ${inv.fullName} copiada al portapapeles y WhatsApp abierto. Solo presiona Ctrl+V en el chat para adjuntar la imagen.`,
+          );
+        } else if (result.downloadedFallback) {
+          onNotice(
+            `Tarjeta de ${inv.fullName} descargada como PNG y WhatsApp abierto. Adjúntala en el chat.`,
+          );
+        } else {
+          onNotice(`WhatsApp abierto para ${inv.fullName}.`);
+        }
       } else {
-        onNotice(`WhatsApp abierto para ${inv.fullName}.`);
+        setPendingWhatsapp({
+          inviteeId: inv.id,
+          inviteeName: inv.fullName,
+          phone: options?.overridePhone || inv.phone,
+          waUrl: result.waUrl,
+          copiedToClipboard: result.copiedToClipboard,
+          downloadedFallback: result.downloadedFallback,
+          markStatus,
+        });
+        onNotice(
+          result.copiedToClipboard
+            ? `Tarjeta de ${inv.fullName} copiada al portapapeles. Haz clic en el botón verde "Abrir WhatsApp" de arriba para abrir su chat (el navegador bloqueó la ventana automática).`
+            : `Tarjeta de ${inv.fullName} lista. Haz clic en el botón verde "Abrir WhatsApp" de arriba para abrir su chat.`,
+        );
       }
     } finally {
       setSendingId(null);
@@ -409,6 +454,59 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {pendingWhatsapp && (
+        <div
+          role="region"
+          aria-label="Abrir WhatsApp con tarjeta lista"
+          className="sticky top-3 z-40 watercolor-card p-4 sm:p-5 border-2 border-emerald-400 bg-emerald-50/95 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-1">
+            <p className="font-storybook text-lg sm:text-xl font-bold text-emerald-950 flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              <span>
+                {pendingWhatsapp.copiedToClipboard
+                  ? `Tarjeta de ${pendingWhatsapp.inviteeName} copiada al portapapeles`
+                  : pendingWhatsapp.downloadedFallback
+                    ? `Tarjeta de ${pendingWhatsapp.inviteeName} descargada como PNG`
+                    : `Mensaje listo para ${pendingWhatsapp.inviteeName}`}
+              </span>
+            </p>
+            <p className="text-xs text-emerald-900">
+              Tu navegador bloqueó abrir la pestaña automáticamente tras copiar la imagen. Pulsa el botón verde para abrir su chat (solo pega con{' '}
+              <kbd className="px-1 bg-white rounded border border-emerald-200">Ctrl+V</kbd> y envía).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href={pendingWhatsapp.waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => {
+                const current = pendingWhatsapp;
+                setPendingWhatsapp(null);
+                void handlePatchInvitee(current.inviteeId, {
+                  inviteStatus: current.markStatus,
+                });
+                onNotice(`WhatsApp abierto para ${current.inviteeName}. Pega con Ctrl+V la tarjeta.`);
+              }}
+              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Abrir WhatsApp de {pendingWhatsapp.inviteeName.split(' ')[0]} ahora</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+            <button
+              type="button"
+              onClick={() => setPendingWhatsapp(null)}
+              className="btn-cloud-secondary !min-h-[38px] text-xs !px-2.5"
+              title="Cerrar aviso"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Resumen de envíos */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="watercolor-card p-4">
@@ -751,8 +849,27 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                     className="btn-cloud-primary !min-h-[40px] text-xs"
                   >
                     <ClipboardCopy className="w-3.5 h-3.5" />
-                    <span>Probar: Copiar tarjeta + Abrir mi WhatsApp</span>
+                    <span>
+                      {sendingId === sampleInvitee.id
+                        ? 'Copiando...'
+                        : 'Probar: Copiar tarjeta + Abrir mi WhatsApp'}
+                    </span>
                   </button>
+                  {testPhone.trim() && (
+                    <a
+                      href={buildDirectWhatsappHref(sampleInvitee, testGroup, testPhone.trim())}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        void handlePatchInvitee(sampleInvitee.id, { inviteStatus: 'tested' });
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Abrir WhatsApp</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
                   {testCardPreviewUrl && (
                     <a
                       href={`${testCardPreviewUrl}&download=1`}
@@ -939,13 +1056,27 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                       onClick={() => handleDispatchSingle(inv, { markStatus: 'sent' })}
                       className="btn-cloud-primary !min-h-[38px] text-xs !px-3.5"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" />
+                      <ClipboardCopy className="w-3.5 h-3.5" />
                       <span>
                         {sendingId === inv.id
                           ? 'Copiando...'
                           : 'Copiar tarjeta + WhatsApp'}
                       </span>
                     </button>
+
+                    <a
+                      href={buildDirectWhatsappHref(inv, invGroup)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        void handlePatchInvitee(inv.id, { inviteStatus: 'sent' });
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+                      title="Abrir chat directo de WhatsApp con mensaje personalizado"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Abrir WhatsApp</span>
+                    </a>
 
                     {cardUrl && (
                       <>

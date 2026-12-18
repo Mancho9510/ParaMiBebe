@@ -69,19 +69,36 @@ export function buildCardDownloadUrl(params: {
   return url.toString();
 }
 
+const cardBlobCache = new Map<string, Blob>();
+
 export async function copyCardImageAndOpenWhatsapp(params: {
   cardUrl: string;
   phone: string;
   message: string;
   fileName: string;
-}): Promise<{ copiedToClipboard: boolean; downloadedFallback: boolean }> {
+}): Promise<{
+  copiedToClipboard: boolean;
+  downloadedFallback: boolean;
+  openedWhatsapp: boolean;
+  waUrl: string;
+}> {
   let copiedToClipboard = false;
   let downloadedFallback = false;
 
   try {
-    const response = await fetch(params.cardUrl, { cache: 'no-store' });
-    if (response.ok) {
-      const blob = await response.blob();
+    let blob = cardBlobCache.get(params.cardUrl);
+    if (!blob) {
+      const response = await fetch(params.cardUrl);
+      if (response.ok) {
+        blob = await response.blob();
+        if (cardBlobCache.size > 40) {
+          cardBlobCache.clear();
+        }
+        cardBlobCache.set(params.cardUrl, blob);
+      }
+    }
+
+    if (blob) {
       if (
         typeof navigator !== 'undefined' &&
         navigator.clipboard &&
@@ -114,11 +131,13 @@ export async function copyCardImageAndOpenWhatsapp(params: {
   }
 
   const waUrl = buildWhatsappUrl(params.phone, params.message);
+  let openedWhatsapp = false;
   if (typeof window !== 'undefined') {
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    const win = window.open(waUrl, '_blank', 'noopener,noreferrer');
+    openedWhatsapp = Boolean(win);
   }
 
-  return { copiedToClipboard, downloadedFallback };
+  return { copiedToClipboard, downloadedFallback, openedWhatsapp, waUrl };
 }
 
 /**

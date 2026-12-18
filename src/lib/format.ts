@@ -20,7 +20,18 @@ export function formatEventDate(isoDate: string | null): string | null {
 }
 
 export function buildWhatsappUrl(phone: string, text: string): string {
-  const cleanPhone = phone.replace(/\D/g, '');
-  const fullPhone = cleanPhone.startsWith('57') ? cleanPhone : `57${cleanPhone}`;
+  const trimmed = phone.trim();
+  const hadPlus = trimmed.includes('+');
+  let cleanPhone = trimmed.replace(/\D/g, '');
+  if (!hadPlus && cleanPhone.startsWith('00') && cleanPhone.length >= 9) {
+    cleanPhone = cleanPhone.slice(2);
+  }
+  if (cleanPhone.startsWith('5757') && cleanPhone.length === 14) {
+    cleanPhone = cleanPhone.slice(2);
+  }
+  let fullPhone = cleanPhone;
+  if (!hadPlus && cleanPhone.length <= 10 && !cleanPhone.startsWith('57')) {
+    fullPhone = `57${cleanPhone}`;
+  }
   return `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;
 }

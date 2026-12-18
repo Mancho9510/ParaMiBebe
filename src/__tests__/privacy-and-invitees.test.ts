@@ -19,6 +19,8 @@ import {
   updateInvitee,
 } from '@/lib/db';
 import { detectInviteeDuplicates } from '@/lib/family-dedup';
+import { buildWhatsappUrl } from '@/lib/format';
+import { buildPersonalizedInvitationMessage } from '@/lib/message-dispatcher';
 import { groupInputSchema, inviteeInputSchema, normalizePhone } from '@/lib/validators';
 
 let mockAdminCookie: string | undefined;
@@ -439,5 +441,40 @@ describe('Grupos Libres, Privacidad Granular, Vaquitas Grupales, Lista Unificada
     const dashboard = await getAdminDashboard();
     expect(dashboard.invitees.some((i) => i.fullName === 'Camila Torres')).toBe(true);
     expect(dashboard.invitees.some((i) => i.fullName === 'Andrés Rav' && i.groupId === group.id)).toBe(true);
+  });
+
+  it('construye enlaces wa.me válidos para números colombianos, duplicados e internacionales junto con el mensaje personalizado', () => {
+    expect(buildWhatsappUrl('3001234567', 'Hola mundo')).toBe(
+      'https://wa.me/573001234567?text=Hola%20mundo',
+    );
+    expect(buildWhatsappUrl('+573001234567', 'Hola')).toBe(
+      'https://wa.me/573001234567?text=Hola',
+    );
+    expect(buildWhatsappUrl('+57+57 300 123 4567', 'Hola')).toBe(
+      'https://wa.me/573001234567?text=Hola',
+    );
+    expect(buildWhatsappUrl('+13055551234', 'Hola')).toBe(
+      'https://wa.me/13055551234?text=Hola',
+    );
+
+    const msg = buildPersonalizedInvitationMessage({
+      inviteeName: 'Camila Torres',
+      settings: {
+        babyName: 'Gabriel Eduardo',
+        parentsNames: 'Germán & Diana',
+        invitationPhrase: 'Te invitamos con alegría',
+        eventDate: null,
+        eventTimeLabel: 'Por confirmar',
+        locationName: 'Casa Familiar',
+        locationAddress: 'Bogotá',
+      },
+      inviteUrl: 'https://mi-evento.vercel.app/invitacion/amigos',
+    });
+
+    expect(msg).toContain('¡Hola Camila!');
+    expect(msg).toContain('Germán & Diana');
+    expect(msg).toContain('Gabriel Eduardo');
+    expect(msg).toContain('Casa Familiar — Bogotá');
+    expect(msg).toContain('https://mi-evento.vercel.app/invitacion/amigos');
   });
 });

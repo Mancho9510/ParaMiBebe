@@ -2292,7 +2292,25 @@ export async function createInvitee(input: InviteeInput): Promise<InviteeRecord>
     })
     .select('*')
     .single();
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (isMissingTableOrColumnError(error)) {
+      throw new ApiError(
+        'La tabla invitees aún no existe en Supabase. Ejecuta la migración 006 en el SQL Editor.',
+        503,
+      );
+    }
+    if (error.code === '23503') {
+      throw new ApiError(
+        'El grupo seleccionado ya no existe. Recarga el panel e intenta de nuevo.',
+        400,
+      );
+    }
+    console.error('[Supabase createInvitee error]', error);
+    throw new ApiError(
+      `No se pudo guardar el invitado en base de datos: ${error.message}`,
+      500,
+    );
+  }
   return mapInviteeFromDb(data);
 }
 
@@ -2428,7 +2446,25 @@ export async function bulkCreateInvitees(input: InviteeBulkImportInput): Promise
   }));
 
   const { data, error } = await supabase.from('invitees').insert(rows).select('*');
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (isMissingTableOrColumnError(error)) {
+      throw new ApiError(
+        'La tabla invitees aún no existe en Supabase. Ejecuta la migración 006 en el SQL Editor.',
+        503,
+      );
+    }
+    if (error.code === '23503') {
+      throw new ApiError(
+        'El grupo seleccionado ya no existe. Recarga el panel e intenta de nuevo.',
+        400,
+      );
+    }
+    console.error('[Supabase bulkCreateInvitees error]', error);
+    throw new ApiError(
+      `No se pudo importar la lista en base de datos: ${error.message}`,
+      500,
+    );
+  }
 
   return {
     created: (data || []).map(mapInviteeFromDb),

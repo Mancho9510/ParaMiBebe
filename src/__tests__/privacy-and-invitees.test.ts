@@ -2,11 +2,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as inviteesPost } from '@/app/api/admin/invitees/route';
 import { GET as cardGet } from '@/app/api/invitacion/tarjeta/route';
 import { GET as ogGet } from '@/app/api/og/invitacion/route';
 import { POST as poolPost } from '@/app/api/public/group-pools/route';
 import { POST as rsvpPost } from '@/app/api/public/rsvp/route';
+import { ADMIN_COOKIE_NAME, createSessionToken } from '@/lib/auth';
 import {
   bulkCreateInvitees,
   createGroup,
@@ -17,7 +19,18 @@ import {
   updateInvitee,
 } from '@/lib/db';
 import { detectInviteeDuplicates } from '@/lib/family-dedup';
-import { groupInputSchema } from '@/lib/validators';
+import { groupInputSchema, inviteeInputSchema, normalizePhone } from '@/lib/validators';
+
+let mockAdminCookie: string | undefined;
+
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      name === ADMIN_COOKIE_NAME && mockAdminCookie
+        ? { name, value: mockAdminCookie }
+        : undefined,
+  }),
+}));
 
 const tmpDir = path.join(os.tmpdir(), `bebe-privacy-vitest-${process.pid}`);
 const tmpDbPath = path.join(tmpDir, 'test-db.json');
@@ -322,4 +335,109 @@ describe('Grupos Libres, Privacidad Granular, Vaquitas Grupales, Lista Unificada
     },
     30_000,
   );
+
+  it('normaliza teléfonos pegados de WhatsApp y crea invitados rápido vía POST /api/admin/invitees con o sin grupo', async () => {
+    expect(normalizePhone('+57+57 310 123 4567')).toBe('+573101234567');
+    expect(normalizePhone('(+57) 310-123-4567')).toBe('+573101234567');
+    expect(normalizePhone('0057 310 123 4567')).toBe('+573101234567');
+    expect(normalizePhone('\u202A+57 310 123 4567\u202C')).toBe('+573101234567');
+    expect(normalizePhone('310 123 4567')).toBe('3101234567');
+
+    for (const samplePhone of [
+      '+57+57 310 123 4567',
+      '(+57) 310-123-4567',
+      '0057 310 123 4567',
+      '\u202A+57 310 123 4567\u202C',
+      '310 123 4567',
+    ]) {
+      const parsed = inviteeInputSchema.parse({
+        fullName: '  Camila   Torres ',
+        phone: samplePhone,
+        familySide: 'dad',
+        groupId: null,
+      });
+      expect(parsed.fullName).toBe('Camila Torres');
+      expect(parsed.phone).toMatch(/^\+?(57)?3101234567$/);
+    }
+
+    // Sin sesión retorna 401
+    mockAdminCookie = undefined;
+    const unauthRes = await inviteesPost(
+      new NextRequest('http://localhost:3000/api/admin/invitees', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+        },
+        body: JSON.stringify({
+          fullName: 'Camila Torres',
+          phone: '+573101234567',
+          familySide: 'dad',
+          groupId: null,
+        }),
+      }),
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // Con sesión válida crea invitado sin grupo (groupId: null) y luego con groupId válido
+    mockAdminCookie = createSessionToken();
+    const resGeneral = await inviteesPost(
+      new NextRequest('http://localhost:3000/api/admin/invitees', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+        },
+        body: JSON.stringify({
+          fullName: 'Camila Torres',
+          phone: '+57+57 310 123 4567',
+          familySide: 'mom',
+          groupId: null,
+          notes: 'Amiga universidad',
+        }),
+      }),
+    );
+    expect(resGeneral.status).toBe(201);
+    const jsonGeneral = (await resGeneral.json()) as { invitee: { fullName: string; phone: string; groupId: string | null } };
+    expect(jsonGeneral.invitee.fullName).toBe('Camila Torres');
+    expect(jsonGeneral.invitee.phone).toBe('+573101234567');
+    expect(jsonGeneral.invitee.groupId).toBeNull();
+
+    const group = await createGroup(
+      groupInputSchema.parse({
+        slug: 'amigos-ravens',
+        groupName: 'Hockey Ravens',
+        customMessage: 'Nos vemos en el baby shower.',
+        isOpenGroup: true,
+        maxSeatsPerRsvp: 2,
+      }),
+    );
+
+    const resGrouped = await inviteesPost(
+      new NextRequest('http://localhost:3000/api/admin/invitees', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+        },
+        body: JSON.stringify({
+          fullName: 'Andrés Rav',
+          phone: '\u202A(+57) 315-888-9900\u202C',
+          familySide: 'dad',
+          groupId: group.id,
+        }),
+      }),
+    );
+    expect(resGrouped.status).toBe(201);
+    const jsonGrouped = (await resGrouped.json()) as { invitee: { phone: string; groupId: string | null } };
+    expect(jsonGrouped.invitee.phone).toBe('+573158889900');
+    expect(jsonGrouped.invitee.groupId).toBe(group.id);
+
+    const dashboard = await getAdminDashboard();
+    expect(dashboard.invitees.some((i) => i.fullName === 'Camila Torres')).toBe(true);
+    expect(dashboard.invitees.some((i) => i.fullName === 'Andrés Rav' && i.groupId === group.id)).toBe(true);
+  });
 });

@@ -40,6 +40,7 @@ interface AdminInviteesTabProps {
   settings: EventSettings;
   origin: string;
   onRefresh: () => Promise<void>;
+  onInviteeAdded?: (invitee: InviteeRecord) => void;
   onNotice: (text: string) => void;
   onError: (text: string) => void;
 }
@@ -66,6 +67,27 @@ const STATUS_LABELS: Record<InviteStatus, { label: string; badgeClass: string }>
   },
 };
 
+function formatQuickAddPhone(raw: string): { normalized: string; digits: string } {
+  const trimmed = raw.trim();
+  const hadPlus = trimmed.includes('+');
+  let digits = trimmed.replace(/\D/g, '');
+  if (!digits) return { normalized: '', digits: '' };
+  if (!hadPlus && digits.startsWith('00') && digits.length >= 9) {
+    digits = digits.slice(2);
+    return { normalized: `+${digits}`, digits };
+  }
+  if (digits.startsWith('5757') && digits.length === 14) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 10 && digits.startsWith('3')) {
+    return { normalized: `+57${digits}`, digits: `57${digits}` };
+  }
+  if (hadPlus || (digits.startsWith('57') && digits.length === 12)) {
+    return { normalized: `+${digits}`, digits };
+  }
+  return { normalized: digits, digits };
+}
+
 export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   invitees,
   groups,
@@ -73,6 +95,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   settings,
   origin,
   onRefresh,
+  onInviteeAdded,
   onNotice,
   onError,
 }) => {
@@ -82,11 +105,13 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
 
   // Carga rápida individual
   const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('+57');
+  const [phone, setPhone] = useState('');
   const [familySide, setFamilySide] = useState<FamilySide>('dad');
   const [groupId, setGroupId] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [savingOne, setSavingOne] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
   // Pegado masivo
   const [showBulkBox, setShowBulkBox] = useState(false);
@@ -94,6 +119,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   const [bulkSide, setBulkSide] = useState<FamilySide>('dad');
   const [bulkGroupId, setBulkGroupId] = useState<string>('');
   const [savingBulk, setSavingBulk] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   // Modo Prueba antes de enviar por lotes
   const [testPhone, setTestPhone] = useState(settings.whatsappContact || '573503443140');
@@ -148,31 +174,69 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   const handleAddSingle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingOne) return;
+    setFormError(null);
+    setFormSuccess(null);
+
+    const cleanName = fullName.trim().replace(/\s+/g, ' ');
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      const msg = 'Escribe el nombre completo del invitado (entre 2 y 100 caracteres).';
+      setFormError(msg);
+      onError(msg);
+      return;
+    }
+
+    const { normalized: formattedPhone, digits } = formatQuickAddPhone(phone);
+    if (digits.length < 7 || digits.length > 15) {
+      const msg = 'Ingresa un teléfono válido con indicativo o celular de 10 dígitos (ej: 3001234567 o +573001234567).';
+      setFormError(msg);
+      onError(msg);
+      return;
+    }
+
     setSavingOne(true);
     try {
       const res = await fetch('/api/admin/invitees', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          fullName: fullName.trim(),
-          phone: phone.trim(),
+          fullName: cleanName,
+          phone: formattedPhone,
           familySide,
           groupId: groupId || null,
           notes: notes.trim() || null,
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        invitee?: InviteeRecord;
+      };
       if (!res.ok) {
-        onError(json.error || 'No se pudo agregar el invitado.');
+        const msg =
+          res.status === 401
+            ? 'Tu sesión expiró. Vuelve a iniciar sesión en el Panel de Papás.'
+            : json.error || `No se pudo agregar el invitado (HTTP ${res.status}).`;
+        setFormError(msg);
+        onError(msg);
+        if (res.status === 401) {
+          await onRefresh();
+        }
         return;
       }
       setFullName('');
-      setPhone('+57');
+      setPhone('');
       setNotes('');
-      onNotice('Invitado agregado a la lista unificada.');
+      const createdName = json.invitee?.fullName || cleanName;
+      setFormSuccess(`"${createdName}" agregado a la lista unificada.`);
+      if (json.invitee) {
+        onInviteeAdded?.(json.invitee);
+      }
+      onNotice(`"${createdName}" agregado a la lista unificada.`);
       await onRefresh();
     } catch {
-      onError('Error de conexión al agregar invitado.');
+      const msg = 'Error de conexión al agregar invitado.';
+      setFormError(msg);
+      onError(msg);
     } finally {
       setSavingOne(false);
     }
@@ -181,10 +245,12 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   const handleBulkImport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingBulk) return;
+    setBulkError(null);
     setSavingBulk(true);
     try {
       const res = await fetch('/api/admin/invitees', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'bulk',
@@ -194,13 +260,21 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
           defaultCountryCode: '57',
         }),
       });
-      const json = (await res.json()) as {
+      const json = (await res.json().catch(() => ({}))) as {
         error?: string;
         created?: InviteeRecord[];
         skippedCount?: number;
       };
       if (!res.ok) {
-        onError(json.error || 'No se pudo importar la lista.');
+        const msg =
+          res.status === 401
+            ? 'Tu sesión expiró. Vuelve a iniciar sesión en el Panel de Papás.'
+            : json.error || `No se pudo importar la lista (HTTP ${res.status}).`;
+        setBulkError(msg);
+        onError(msg);
+        if (res.status === 401) {
+          await onRefresh();
+        }
         return;
       }
       const count = json.created?.length ?? 0;
@@ -212,7 +286,9 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
       );
       await onRefresh();
     } catch {
-      onError('Error de conexión al importar la lista.');
+      const msg = 'Error de conexión al importar la lista.';
+      setBulkError(msg);
+      onError(msg);
     } finally {
       setSavingBulk(false);
     }
@@ -441,12 +517,16 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleAddSingle} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+        <form onSubmit={handleAddSingle} noValidate className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
           <input
             type="text"
             required
             value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
+            onChange={(e) => {
+              setFullName(e.target.value);
+              if (formError) setFormError(null);
+              if (formSuccess) setFormSuccess(null);
+            }}
             placeholder="Nombre completo *"
             className="cloud-input text-sm sm:col-span-2"
           />
@@ -454,8 +534,12 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
             type="tel"
             required
             value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="+573001234567 *"
+            onChange={(e) => {
+              setPhone(e.target.value);
+              if (formError) setFormError(null);
+              if (formSuccess) setFormSuccess(null);
+            }}
+            placeholder="Ej: 300 123 4567 o +573001234567 *"
             className="cloud-input text-sm tabular-nums"
           />
           <select
@@ -500,6 +584,23 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
           </button>
         </form>
 
+        {formError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
+
+        {formSuccess && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#5e9e88] shrink-0" />
+            <span>{formSuccess}</span>
+          </div>
+        )}
+
         {showBulkBox && (
           <form
             onSubmit={handleBulkImport}
@@ -512,10 +613,22 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
               rows={5}
               required
               value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
+              onChange={(e) => {
+                setBulkText(e.target.value);
+                if (bulkError) setBulkError(null);
+              }}
               placeholder={'Carlos Gómez, 3001112233\nAna María Torres, +573104445566\nEquipo Ravens - Andrés, 3157778899'}
               className="cloud-input text-xs font-mono"
             />
+            {bulkError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{bulkError}</span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <select
                 value={bulkSide}

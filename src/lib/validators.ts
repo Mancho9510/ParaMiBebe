@@ -3,7 +3,17 @@ import { z } from 'zod';
 const cleanText = (value: string) => value.trim().replace(/\s+/g, ' ');
 
 export function normalizePhone(raw: string): string {
-  return raw.replace(/[^\d+]/g, '').trim();
+  const trimmed = raw.trim();
+  const hadPlus = trimmed.includes('+');
+  let digits = trimmed.replace(/\D/g, '');
+  if (!digits) return '';
+  if (!hadPlus && digits.startsWith('00') && digits.length >= 9) {
+    return `+${digits.slice(2)}`;
+  }
+  if (digits.startsWith('5757') && digits.length === 14) {
+    digits = digits.slice(2);
+  }
+  return hadPlus ? `+${digits}` : digits;
 }
 
 export const rsvpSubmissionSchema = z

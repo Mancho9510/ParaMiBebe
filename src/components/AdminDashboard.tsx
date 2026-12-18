@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -107,7 +107,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('guests');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
 
   // Formulario de regalo (crear / editar)
@@ -338,9 +339,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [rsvpsWithMessages],
   );
 
-  const showToast = (msg: string) => {
-    setFeedback(msg);
-    window.setTimeout(() => setFeedback(null), 3500);
+  const showToast = (msg: string, tone: 'success' | 'error' = 'success') => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setFeedback({ text: msg, tone });
+    toastTimerRef.current = window.setTimeout(() => {
+      setFeedback(null);
+      toastTimerRef.current = null;
+    }, 4500);
   };
 
   const handleToggleDedicationVisibility = async (
@@ -909,9 +916,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {feedback && (
-          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-sm font-bold text-emerald-800 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#5e9e88]" />
-            <span>{feedback}</span>
+          <div
+            role={feedback.tone === 'error' ? 'alert' : 'status'}
+            className={`fixed bottom-4 right-4 z-50 max-w-md p-3.5 rounded-2xl border shadow-xl text-sm font-bold flex items-center gap-2.5 ${
+              feedback.tone === 'error'
+                ? 'bg-rose-50 border-rose-300 text-rose-800'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
+          >
+            {feedback.tone === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-[#5e9e88] shrink-0" />
+            )}
+            <span>{feedback.text}</span>
           </div>
         )}
 
@@ -1292,8 +1310,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             settings={data.settings}
             origin={browserOrigin}
             onRefresh={refreshDashboard}
-            onNotice={showToast}
-            onError={showToast}
+            onInviteeAdded={(created) =>
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      invitees: [
+                        created,
+                        ...(prev.invitees ?? []).filter((i) => i.id !== created.id),
+                      ],
+                    }
+                  : prev,
+              )
+            }
+            onNotice={(msg) => showToast(msg, 'success')}
+            onError={(msg) => showToast(msg, 'error')}
           />
         )}
 

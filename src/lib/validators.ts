@@ -16,6 +16,19 @@ export function normalizePhone(raw: string): string {
   return hadPlus ? `+${digits}` : digits;
 }
 
+export const MAX_GIFT_ITEMS_PER_RSVP = 15;
+
+export const giftSelectionItemSchema = z.object({
+  giftId: z.string().uuid(),
+  category: z.enum(['communal', 'individual']),
+  amount: z.number().int().min(0).max(50000000).optional().default(0),
+  quantity: z.number().int().min(1).max(MAX_GIFT_ITEMS_PER_RSVP).optional().default(1),
+  deliveryMethod: z
+    .enum(['nequi_llave', 'in_person', 'envelope', 'buy_directly'])
+    .optional()
+    .nullable(),
+});
+
 export const rsvpSubmissionSchema = z
   .object({
     guestName: z
@@ -55,6 +68,9 @@ export const rsvpSubmissionSchema = z
     giftMode: z.enum(['communal', 'individual', 'envelope', 'other', 'none']),
     selectedGiftId: z.string().uuid().optional().nullable(),
     contributionAmount: z.number().int().min(0).max(50000000).optional().default(0),
+    giftSelections: z.array(giftSelectionItemSchema).max(MAX_GIFT_ITEMS_PER_RSVP).optional().default([]),
+    includeEnvelope: z.boolean().optional().default(false),
+    autoExpandExhaustedIndividual: z.boolean().optional().default(false),
     overflowAllocations: z
       .array(
         z.object({
@@ -110,6 +126,59 @@ export const rsvpSubmissionSchema = z
         });
       }
     }
+    if (data.giftSelections.length > 0) {
+      const seenSelectionIds = new Set<string>();
+      let totalItemsCount = 0;
+
+      for (const item of data.giftSelections) {
+        if (seenSelectionIds.has(item.giftId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['giftSelections'],
+            message: 'No repitas el mismo regalo dentro de tu canastilla.',
+          });
+          break;
+        }
+        seenSelectionIds.add(item.giftId);
+        if (item.category === 'communal') {
+          totalItemsCount += 1;
+          if ((item.amount ?? 0) < 1000) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['giftSelections'],
+              message: 'Cada aporte comunitario debe ser de al menos $1.000 COP.',
+            });
+          }
+        } else {
+          totalItemsCount += Math.max(1, item.quantity ?? 1);
+        }
+      }
+
+      if (data.includeEnvelope) totalItemsCount += 1;
+      if (data.customGiftNote?.trim()) totalItemsCount += 1;
+
+      if (totalItemsCount > MAX_GIFT_ITEMS_PER_RSVP) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['giftSelections'],
+          message: `Puedes elegir máximo ${MAX_GIFT_ITEMS_PER_RSVP} regalos o cupos por confirmación.`,
+        });
+      }
+
+      for (const alloc of data.overflowAllocations ?? []) {
+        if (seenSelectionIds.has(alloc.giftId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['overflowAllocations'],
+            message: 'No repitas el mismo regalo al distribuir el sobrante.',
+          });
+          break;
+        }
+        seenSelectionIds.add(alloc.giftId);
+      }
+      return;
+    }
+
     if ((data.giftMode === 'communal' || data.giftMode === 'individual') && !data.selectedGiftId) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

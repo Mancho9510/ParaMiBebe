@@ -1796,6 +1796,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               Integrantes marcados: {confirmedMemberNames.join(', ')}
                             </p>
                           )}
+                          {(() => {
+                            const rsvpContribs = data.contributions.filter(
+                              (c) => c.rsvpId === rsvp.id,
+                            );
+                            if (rsvpContribs.length === 0) return null;
+                            const grouped = new Map<
+                              string,
+                              {
+                                giftTitle: string;
+                                category: GiftCategory;
+                                count: number;
+                                totalAmount: number;
+                                deliveryMethod: string;
+                              }
+                            >();
+                            for (const c of rsvpContribs) {
+                              const giftObj = data.gifts.find((g) => g.id === c.giftId);
+                              const category: GiftCategory = giftObj?.category ?? 'communal';
+                              const key = `${c.giftId}:${c.deliveryMethod}`;
+                              const existing = grouped.get(key);
+                              if (existing) {
+                                existing.count += 1;
+                                existing.totalAmount += c.amount;
+                              } else {
+                                grouped.set(key, {
+                                  giftTitle: giftObj?.title ?? 'Regalo',
+                                  category,
+                                  count: 1,
+                                  totalAmount: c.amount,
+                                  deliveryMethod: c.deliveryMethod,
+                                });
+                              }
+                            }
+                            return (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {Array.from(grouped.entries()).map(([key, item]) => (
+                                  <span
+                                    key={key}
+                                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 border border-sky-200 text-[#23394d] tabular-nums"
+                                  >
+                                    {item.category === 'individual'
+                                      ? `${item.giftTitle}${item.count > 1 ? ` ×${item.count}` : ''} (${DELIVERY_LABELS[item.deliveryMethod] ?? item.deliveryMethod})`
+                                      : `${item.giftTitle}: ${formatCop(item.totalAmount)} (${DELIVERY_LABELS[item.deliveryMethod] ?? item.deliveryMethod})`}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
                           {rsvp.customGiftNote && (
                             <p className="text-xs text-[#4e677d]">
                               Detalle: {rsvp.customGiftNote}

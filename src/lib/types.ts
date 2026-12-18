@@ -130,6 +130,18 @@ export interface CommunalAllocationResult {
   giftId: string;
   giftTitle: string;
   amount: number;
+  category?: GiftCategory;
+  quantity?: number;
+  deliveryMethod?: DeliveryMethod;
+  expandedUnits?: boolean;
+}
+
+export interface RsvpGiftSelectionItem {
+  giftId: string;
+  category: GiftCategory;
+  amount: number;
+  quantity: number;
+  deliveryMethod?: DeliveryMethod | null;
 }
 
 /** Registro privado de aporte/reserva (contiene PII, NUNCA sale al cliente público) */

@@ -19,10 +19,12 @@ import {
   Minus,
   Plus,
   QrCode,
+  ShoppingBag,
   Sparkles,
   UserCheck,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import {
   findClientNameOverlaps,
@@ -61,6 +63,23 @@ interface RsvpWizardProps {
   onViewMural?: () => void;
 }
 
+const MAX_BASKET_ITEMS = 15;
+
+const DELIVERY_LABELS_SHORT: Record<DeliveryMethod, string> = {
+  nequi_llave: 'Llave / Nequi',
+  in_person: 'En persona',
+  envelope: 'En sobre',
+  buy_directly: 'Compra directa',
+};
+
+type GiftTab = 'communal' | 'individual' | 'envelope' | 'other';
+
+interface CommunalCartEntry {
+  amount: number;
+  deliveryMethod: DeliveryMethod;
+  overflowTarget: string;
+}
+
 const STEPS = [
   { id: 1, title: 'Tus datos' },
   { id: 2, title: 'Asistencia' },
@@ -92,12 +111,12 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   const [companionNames, setCompanionNames] = useState<string[]>([]);
   const [extraCompanionsNote, setExtraCompanionsNote] = useState('');
 
-  const [giftMode, setGiftMode] = useState<GiftMode>('communal');
-  const [selectedGiftId, setSelectedGiftId] = useState<string | null>(null);
-  const [contributionAmount, setContributionAmount] = useState<number>(100000);
-  const [overflowTarget, setOverflowTarget] = useState<string>('envelope');
-  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('nequi_llave');
+  const [activeGiftTab, setActiveGiftTab] = useState<GiftTab>('communal');
+  const [communalCart, setCommunalCart] = useState<Record<string, CommunalCartEntry>>({});
+  const [individualCart, setIndividualCart] = useState<Record<string, number>>({});
+  const [includeEnvelope, setIncludeEnvelope] = useState(false);
   const [customGiftNote, setCustomGiftNote] = useState('');
+  const [onlyAttendingNoGift, setOnlyAttendingNoGift] = useState(false);
 
   const [dedicationMessage, setDedicationMessage] = useState('');
   const [publicDisplayAlias, setPublicDisplayAlias] = useState('');
@@ -133,6 +152,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         childrenCount?: number;
         companionNames?: string[];
         extraCompanionsNote?: string;
+        activeGiftTab?: GiftTab;
+        communalCart?: Record<string, CommunalCartEntry>;
+        individualCart?: Record<string, number>;
+        includeEnvelope?: boolean;
+        onlyAttendingNoGift?: boolean;
         giftMode?: GiftMode;
         selectedGiftId?: string | null;
         contributionAmount?: number;
@@ -148,6 +172,10 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           saved.guestPhone?.trim() ||
           saved.dedicationMessage?.trim() ||
           saved.selectedGiftId ||
+          (saved.communalCart && Object.keys(saved.communalCart).length > 0) ||
+          (saved.individualCart && Object.keys(saved.individualCart).length > 0) ||
+          saved.includeEnvelope ||
+          saved.onlyAttendingNoGift ||
           (saved.step && saved.step > 1),
       );
       if (!hasMeaningfulInput) return;
@@ -173,13 +201,37 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       if (typeof saved.extraCompanionsNote === 'string') {
         setExtraCompanionsNote(saved.extraCompanionsNote);
       }
-      if (saved.giftMode) setGiftMode(saved.giftMode);
-      if (saved.selectedGiftId !== undefined) setSelectedGiftId(saved.selectedGiftId);
-      if (typeof saved.contributionAmount === 'number') {
-        setContributionAmount(saved.contributionAmount);
+      if (saved.activeGiftTab) {
+        setActiveGiftTab(saved.activeGiftTab);
+      } else if (saved.giftMode && saved.giftMode !== 'none') {
+        setActiveGiftTab(saved.giftMode);
       }
-      if (typeof saved.overflowTarget === 'string') setOverflowTarget(saved.overflowTarget);
-      if (saved.deliveryMethod) setDeliveryMethod(saved.deliveryMethod);
+      if (saved.communalCart && typeof saved.communalCart === 'object') {
+        setCommunalCart(saved.communalCart);
+      } else if (saved.giftMode === 'communal' && saved.selectedGiftId) {
+        setCommunalCart({
+          [saved.selectedGiftId]: {
+            amount: typeof saved.contributionAmount === 'number' ? saved.contributionAmount : 100000,
+            deliveryMethod: saved.deliveryMethod ?? 'nequi_llave',
+            overflowTarget: typeof saved.overflowTarget === 'string' ? saved.overflowTarget : 'envelope',
+          },
+        });
+      }
+      if (saved.individualCart && typeof saved.individualCart === 'object') {
+        setIndividualCart(saved.individualCart);
+      } else if (saved.giftMode === 'individual' && saved.selectedGiftId) {
+        setIndividualCart({ [saved.selectedGiftId]: 1 });
+      }
+      if (typeof saved.includeEnvelope === 'boolean') {
+        setIncludeEnvelope(saved.includeEnvelope);
+      } else if (saved.giftMode === 'envelope') {
+        setIncludeEnvelope(true);
+      }
+      if (typeof saved.onlyAttendingNoGift === 'boolean') {
+        setOnlyAttendingNoGift(saved.onlyAttendingNoGift);
+      } else if (saved.giftMode === 'none') {
+        setOnlyAttendingNoGift(true);
+      }
       if (typeof saved.customGiftNote === 'string') setCustomGiftNote(saved.customGiftNote);
       if (typeof saved.dedicationMessage === 'string') {
         setDedicationMessage(saved.dedicationMessage);
@@ -205,6 +257,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     giftTitle: string | null;
     allocations: CommunalAllocationResult[];
     overflowToEnvelope: number;
+    includeEnvelope: boolean;
+    customGiftNote: string;
+    hasNequiPayment: boolean;
   } | null>(null);
   const [copiedNequi, setCopiedNequi] = useState(false);
   const [communalFilter, setCommunalFilter] = useState<
@@ -229,11 +284,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         childrenCount,
         companionNames,
         extraCompanionsNote,
-        giftMode,
-        selectedGiftId,
-        contributionAmount,
-        overflowTarget,
-        deliveryMethod,
+        activeGiftTab,
+        communalCart,
+        individualCart,
+        includeEnvelope,
+        onlyAttendingNoGift,
         customGiftNote,
         dedicationMessage,
         publicDisplayAlias,
@@ -256,11 +311,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     childrenCount,
     companionNames,
     extraCompanionsNote,
-    giftMode,
-    selectedGiftId,
-    contributionAmount,
-    overflowTarget,
-    deliveryMethod,
+    activeGiftTab,
+    communalCart,
+    individualCart,
+    includeEnvelope,
+    onlyAttendingNoGift,
     customGiftNote,
     dedicationMessage,
     publicDisplayAlias,
@@ -283,10 +338,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     setChildrenCount(0);
     setCompanionNames([]);
     setExtraCompanionsNote('');
-    setGiftMode('communal');
-    setSelectedGiftId(null);
-    setContributionAmount(100000);
-    setDeliveryMethod('nequi_llave');
+    setActiveGiftTab('communal');
+    setCommunalCart({});
+    setIndividualCart({});
+    setIncludeEnvelope(false);
+    setOnlyAttendingNoGift(false);
     setCustomGiftNote('');
     setDedicationMessage('');
     setPublicDisplayAlias('');
@@ -369,28 +425,208 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     });
   }, [individualGifts, individualFilter]);
 
-  const selectedGift = useMemo(
-    () => gifts.find((g) => g.id === selectedGiftId) ?? null,
-    [gifts, selectedGiftId],
-  );
+  const basketSummary = useMemo(() => {
+    const giftById = new Map(gifts.map((g) => [g.id, g]));
+    const selectedCommunalIds = new Set(Object.keys(communalCart));
 
-  const otherAvailableCommunalGifts = useMemo(
-    () =>
-      communalGifts.filter(
-        (g) => g.id !== selectedGiftId && g.remainingAmount > 0,
-      ),
-    [communalGifts, selectedGiftId],
-  );
+    const communalItems: Array<{
+      gift: (typeof gifts)[number];
+      requestedAmount: number;
+      primaryAmount: number;
+      deliveryMethod: DeliveryMethod;
+      overflowTarget: string;
+      overflowAllocations: CommunalAllocationResult[];
+      overflowToEnvelope: number;
+    }> = [];
 
-  // Ajustar objetivo por defecto para el sobrante cuando cambia el regalo principal
-  useEffect(() => {
-    if (
-      overflowTarget !== 'envelope' &&
-      !otherAvailableCommunalGifts.some((g) => g.id === overflowTarget)
-    ) {
-      setOverflowTarget(otherAvailableCommunalGifts[0]?.id ?? 'envelope');
+    const overflowByGiftId = new Map<string, { giftTitle: string; amount: number }>();
+    let totalOverflowToEnvelope = 0;
+
+    for (const [giftId, entry] of Object.entries(communalCart)) {
+      const gift = giftById.get(giftId);
+      if (!gift || gift.category !== 'communal' || gift.remainingAmount <= 0) continue;
+      const requestedAmount = Math.max(0, entry.amount || 0);
+      const primaryAmount = Math.min(requestedAmount, gift.remainingAmount);
+      let remOverflow = Math.max(0, requestedAmount - primaryAmount);
+      const overflowAllocations: CommunalAllocationResult[] = [];
+      let itemOverflowToEnvelope = 0;
+
+      if (remOverflow > 0) {
+        const candidates = communalGifts.filter(
+          (g) => g.id !== giftId && !selectedCommunalIds.has(g.id) && g.remainingAmount > 0,
+        );
+        if (entry.overflowTarget === 'envelope' || candidates.length === 0) {
+          itemOverflowToEnvelope = remOverflow;
+        } else {
+          const preferred = candidates.find((g) => g.id === entry.overflowTarget);
+          const ordered = preferred
+            ? [preferred, ...candidates.filter((g) => g.id !== preferred.id)]
+            : candidates;
+          for (const candidate of ordered) {
+            if (remOverflow <= 0) break;
+            const allocAmt = Math.min(remOverflow, candidate.remainingAmount);
+            if (allocAmt >= 1000) {
+              overflowAllocations.push({
+                giftId: candidate.id,
+                giftTitle: candidate.title,
+                amount: allocAmt,
+                category: 'communal',
+                deliveryMethod: entry.deliveryMethod,
+              });
+              const existing = overflowByGiftId.get(candidate.id);
+              overflowByGiftId.set(candidate.id, {
+                giftTitle: candidate.title,
+                amount: (existing?.amount ?? 0) + allocAmt,
+              });
+              remOverflow -= allocAmt;
+            }
+          }
+          if (remOverflow > 0) {
+            itemOverflowToEnvelope = remOverflow;
+          }
+        }
+      }
+
+      totalOverflowToEnvelope += itemOverflowToEnvelope;
+      communalItems.push({
+        gift,
+        requestedAmount,
+        primaryAmount,
+        deliveryMethod: entry.deliveryMethod,
+        overflowTarget: entry.overflowTarget,
+        overflowAllocations,
+        overflowToEnvelope: itemOverflowToEnvelope,
+      });
     }
-  }, [otherAvailableCommunalGifts, overflowTarget]);
+
+    const individualItems: Array<{
+      gift: (typeof gifts)[number];
+      quantity: number;
+    }> = [];
+    for (const [giftId, rawQty] of Object.entries(individualCart)) {
+      const gift = giftById.get(giftId);
+      const qty = Math.max(0, Math.floor(rawQty || 0));
+      if (!gift || gift.category !== 'individual' || qty <= 0) continue;
+      individualItems.push({ gift, quantity: qty });
+    }
+
+    const individualUnitsCount = individualItems.reduce((sum, item) => sum + item.quantity, 0);
+    const hasCustomNote = customGiftNote.trim().length > 0;
+    const totalCount =
+      communalItems.length +
+      individualUnitsCount +
+      (includeEnvelope ? 1 : 0) +
+      (hasCustomNote ? 1 : 0);
+    const totalCommunalAmount = communalItems.reduce(
+      (sum, item) => sum + item.requestedAmount,
+      0,
+    );
+    const hasNequiPayment =
+      includeEnvelope ||
+      totalOverflowToEnvelope > 0 ||
+      communalItems.some((item) => item.deliveryMethod === 'nequi_llave');
+
+    const mergedOverflowAllocations = Array.from(overflowByGiftId.entries()).map(
+      ([giftId, data]) => ({
+        giftId,
+        giftTitle: data.giftTitle,
+        amount: data.amount,
+      }),
+    );
+
+    const derivedGiftMode: GiftMode =
+      communalItems.length > 0
+        ? 'communal'
+        : individualItems.length > 0
+          ? 'individual'
+          : includeEnvelope
+            ? 'envelope'
+            : hasCustomNote
+              ? 'other'
+              : 'none';
+
+    return {
+      communalItems,
+      individualItems,
+      individualUnitsCount,
+      hasCustomNote,
+      totalCount,
+      totalCommunalAmount,
+      hasNequiPayment,
+      totalOverflowToEnvelope,
+      mergedOverflowAllocations,
+      derivedGiftMode,
+    };
+  }, [gifts, communalGifts, communalCart, individualCart, includeEnvelope, customGiftNote]);
+
+  const addCommunalGift = (giftId: string) => {
+    setErrorMsg(null);
+    if (communalCart[giftId]) return;
+    if (basketSummary.totalCount >= MAX_BASKET_ITEMS) {
+      setErrorMsg(`Puedes elegir máximo ${MAX_BASKET_ITEMS} regalos o cupos por confirmación.`);
+      return;
+    }
+    const target = communalGifts.find((g) => g.id === giftId);
+    if (!target || target.remainingAmount <= 0) return;
+    const defaultAmount = Math.min(100000, target.remainingAmount);
+    const fallbackOverflow =
+      communalGifts.find((g) => g.id !== giftId && g.remainingAmount > 0 && !communalCart[g.id])
+        ?.id ?? 'envelope';
+    setOnlyAttendingNoGift(false);
+    setCommunalCart((prev) => ({
+      ...prev,
+      [giftId]: {
+        amount: defaultAmount,
+        deliveryMethod: 'nequi_llave',
+        overflowTarget: fallbackOverflow,
+      },
+    }));
+  };
+
+  const removeCommunalGift = (giftId: string) => {
+    setCommunalCart((prev) => {
+      const next = { ...prev };
+      delete next[giftId];
+      return next;
+    });
+  };
+
+  const updateCommunalGiftEntry = (
+    giftId: string,
+    patch: Partial<CommunalCartEntry>,
+  ) => {
+    setCommunalCart((prev) => {
+      const current = prev[giftId];
+      if (!current) return prev;
+      return { ...prev, [giftId]: { ...current, ...patch } };
+    });
+  };
+
+  const setIndividualGiftQty = (giftId: string, nextQty: number) => {
+    setErrorMsg(null);
+    const cleanQty = Math.max(0, Math.floor(nextQty));
+    if (cleanQty === 0) {
+      setIndividualCart((prev) => {
+        const next = { ...prev };
+        delete next[giftId];
+        return next;
+      });
+      return;
+    }
+    const currentQty = individualCart[giftId] ?? 0;
+    const delta = cleanQty - currentQty;
+    if (delta > 0 && basketSummary.totalCount + delta > MAX_BASKET_ITEMS) {
+      setErrorMsg(`Puedes elegir máximo ${MAX_BASKET_ITEMS} regalos o cupos por confirmación.`);
+      return;
+    }
+    const target = individualGifts.find((g) => g.id === giftId);
+    const maxAllowed = target ? Math.max(1, target.remainingUnits) : cleanQty;
+    setOnlyAttendingNoGift(false);
+    setIndividualCart((prev) => ({
+      ...prev,
+      [giftId]: Math.min(maxAllowed, cleanQty),
+    }));
+  };
 
   const hasNominalMembers = Boolean(group && !group.isOpenGroup && group.members.length > 0);
   const isOpenGroup = Boolean(group?.isOpenGroup);
@@ -592,58 +828,6 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     extraCompanionsNote,
   ]);
 
-  // Cálculo de distribución del aporte comunitario y cualquier sobrante
-  const communalDistribution = useMemo(() => {
-    if (!selectedGift || selectedGift.category !== 'communal') {
-      return {
-        primaryAmount: 0,
-        overflowAllocations: [] as CommunalAllocationResult[],
-        overflowToEnvelope: 0,
-      };
-    }
-
-    const total = Math.max(0, contributionAmount);
-    const primaryAmount = Math.min(total, selectedGift.remainingAmount);
-    let remainingOverflow = Math.max(0, total - primaryAmount);
-    const overflowAllocations: CommunalAllocationResult[] = [];
-    let overflowToEnvelope = 0;
-
-    if (remainingOverflow > 0) {
-      if (overflowTarget === 'envelope' || otherAvailableCommunalGifts.length === 0) {
-        overflowToEnvelope = remainingOverflow;
-      } else {
-        const preferred = otherAvailableCommunalGifts.find(
-          (g) => g.id === overflowTarget,
-        );
-        const ordered = preferred
-          ? [
-              preferred,
-              ...otherAvailableCommunalGifts.filter((g) => g.id !== preferred.id),
-            ]
-          : otherAvailableCommunalGifts;
-
-        for (const candidate of ordered) {
-          if (remainingOverflow <= 0) break;
-          const allocAmount = Math.min(remainingOverflow, candidate.remainingAmount);
-          if (allocAmount >= 1000) {
-            overflowAllocations.push({
-              giftId: candidate.id,
-              giftTitle: candidate.title,
-              amount: allocAmount,
-            });
-            remainingOverflow -= allocAmount;
-          }
-        }
-
-        if (remainingOverflow > 0) {
-          overflowToEnvelope = remainingOverflow;
-        }
-      }
-    }
-
-    return { primaryAmount, overflowAllocations, overflowToEnvelope };
-  }, [selectedGift, contributionAmount, overflowTarget, otherAvailableCommunalGifts]);
-
   const babyProgressPercent = ((step - 1) / (STEPS.length - 1)) * 100;
 
   const validateStep = (targetStep: number): string | null => {
@@ -684,18 +868,19 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       }
     }
     if (targetStep === 3) {
-      if ((giftMode === 'communal' || giftMode === 'individual') && !selectedGiftId) {
-        return 'Elige un regalo de la pestaña seleccionada o cambia a "Lluvia de Sobres" o "Otro / Solo ir".';
+      if (basketSummary.totalCount > MAX_BASKET_ITEMS) {
+        return `Puedes elegir máximo ${MAX_BASKET_ITEMS} regalos o cupos por confirmación.`;
       }
-      if (giftMode === 'communal') {
-        if (!selectedGift || selectedGift.remainingAmount <= 0) {
-          return 'Este regalo ya se completó al 100%. Por favor elige otro regalo disponible.';
+      if (basketSummary.totalCount === 0 && !onlyAttendingNoGift) {
+        return 'Elige al menos un regalo de las listas o pulsa "Solo confirmar mi asistencia sin regalo" para continuar.';
+      }
+      for (const item of basketSummary.communalItems) {
+        const minRequired = item.gift.remainingAmount < 10000 ? 1000 : 10000;
+        if (item.requestedAmount < minRequired) {
+          return `Para "${item.gift.title}" indica un aporte desde ${formatCop(minRequired)}.`;
         }
-        if (contributionAmount < 10000) {
-          return 'Para un regalo comunitario indica un aporte desde $10.000 COP.';
-        }
-        if (communalDistribution.primaryAmount < 1000) {
-          return 'El regalo elegido ya no tiene saldo pendiente suficiente.';
+        if (item.primaryAmount < 1000) {
+          return `"${item.gift.title}" ya no tiene saldo pendiente suficiente. Quítalo de tu canastilla.`;
         }
       }
     }
@@ -788,30 +973,27 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               ? selectedMembersList.map((m) => m.id)
               : [],
           confirmDistinctGuests,
-          giftMode,
-          selectedGiftId:
-            giftMode === 'communal' || giftMode === 'individual'
-              ? selectedGiftId
-              : null,
-          contributionAmount:
-            giftMode === 'communal' ? communalDistribution.primaryAmount : 0,
-          overflowAllocations:
-            giftMode === 'communal'
-              ? communalDistribution.overflowAllocations.map((a) => ({
-                  giftId: a.giftId,
-                  amount: a.amount,
-                }))
-              : [],
-          overflowToEnvelope:
-            giftMode === 'communal' ? communalDistribution.overflowToEnvelope : 0,
-          deliveryMethod:
-            giftMode === 'communal'
-              ? deliveryMethod
-              : giftMode === 'individual'
-                ? 'in_person'
-                : giftMode === 'envelope'
-                  ? 'envelope'
-                  : null,
+          giftMode: basketSummary.derivedGiftMode,
+          giftSelections: [
+            ...basketSummary.communalItems.map((item) => ({
+              giftId: item.gift.id,
+              category: 'communal' as const,
+              amount: item.primaryAmount,
+              quantity: 1,
+              deliveryMethod: item.deliveryMethod,
+            })),
+            ...basketSummary.individualItems.map((item) => ({
+              giftId: item.gift.id,
+              category: 'individual' as const,
+              amount: item.gift.targetAmount,
+              quantity: item.quantity,
+              deliveryMethod: 'in_person' as const,
+            })),
+          ],
+          includeEnvelope,
+          autoExpandExhaustedIndividual: true,
+          overflowAllocations: basketSummary.mergedOverflowAllocations,
+          overflowToEnvelope: basketSummary.totalOverflowToEnvelope,
           customGiftNote: customGiftNote.trim() || null,
           dedicationMessage: dedicationMessage.trim() || null,
           showDedicationPublicly: Boolean(dedicationMessage.trim()),
@@ -858,7 +1040,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             setSubmitting(false);
             return;
           }
-          setSelectedGiftId(null);
+          // Mantener el resto de la canastilla intacta para que solo ajuste el regalo afectado
           setStep(3);
         }
         setErrorMsg(
@@ -880,6 +1062,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           giftTitle: data.giftTitle ?? null,
           allocations: data.allocations ?? [],
           overflowToEnvelope: data.overflowToEnvelope ?? 0,
+          includeEnvelope,
+          customGiftNote: customGiftNote.trim(),
+          hasNequiPayment: basketSummary.hasNequiPayment,
         });
       });
       await onRefreshData();
@@ -1138,21 +1323,36 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   };
 
   if (submittedResult) {
+    const giftSummaryParts: string[] = [];
+    for (const a of submittedResult.allocations) {
+      const deliveryLabel = a.deliveryMethod
+        ? ` (${DELIVERY_LABELS_SHORT[a.deliveryMethod]})`
+        : '';
+      if (a.category === 'individual') {
+        const qty = a.quantity ?? 1;
+        giftSummaryParts.push(
+          `${a.giftTitle}${qty > 1 ? ` ×${qty}` : ''}${deliveryLabel}`,
+        );
+      } else {
+        giftSummaryParts.push(`${formatCop(a.amount)} para ${a.giftTitle}${deliveryLabel}`);
+      }
+    }
+    if (submittedResult.overflowToEnvelope > 0) {
+      giftSummaryParts.push(
+        `${formatCop(submittedResult.overflowToEnvelope)} a Lluvia de Sobres`,
+      );
+    }
+    if (submittedResult.includeEnvelope) {
+      giftSummaryParts.push('Lluvia de Sobres');
+    }
+    if (submittedResult.customGiftNote) {
+      giftSummaryParts.push(`Otro detalle: ${submittedResult.customGiftNote}`);
+    }
+
     const giftSummaryText =
-      giftMode === 'communal' && submittedResult.allocations.length > 0
-        ? submittedResult.allocations
-            .map((a) => `${formatCop(a.amount)} para ${a.giftTitle}`)
-            .join(' + ') +
-          (submittedResult.overflowToEnvelope > 0
-            ? ` + ${formatCop(submittedResult.overflowToEnvelope)} en Lluvia de Sobres`
-            : '')
-        : giftMode === 'individual' && submittedResult.giftTitle
-          ? `Elegí el regalo: ${submittedResult.giftTitle}`
-          : giftMode === 'envelope'
-            ? 'Participaré con lluvia de sobres'
-            : giftMode === 'other'
-              ? `Llevaré un detalle especial${customGiftNote ? `: ${customGiftNote}` : ''}`
-              : 'Solo confirmación de asistencia';
+      giftSummaryParts.length > 0
+        ? giftSummaryParts.join(' + ')
+        : 'Solo confirmación de asistencia';
 
     const attendanceSummaryText = alreadyRegisteredByFamily
       ? 'Sí asistiré (mi cupo ya estaba contado por un familiar)'
@@ -1237,7 +1437,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           />
         )}
 
-        {(giftMode === 'communal' || giftMode === 'envelope') && (
+        {submittedResult.hasNequiPayment && (
           <div className="mt-4 p-4 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a]/80 text-left space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1950,32 +2150,41 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
                 {
-                  id: 'communal' as GiftMode,
+                  id: 'communal' as GiftTab,
                   label: 'Regalo Comunitario',
                   sub: 'Granito de arena',
+                  countLabel:
+                    basketSummary.communalItems.length > 0
+                      ? `${basketSummary.communalItems.length}`
+                      : null,
                   Icon: ToyStackingRingsIcon,
                 },
                 {
-                  id: 'individual' as GiftMode,
+                  id: 'individual' as GiftTab,
                   label: 'Regalo Individual',
                   sub: 'Lista sugerida',
+                  countLabel:
+                    basketSummary.individualUnitsCount > 0
+                      ? `${basketSummary.individualUnitsCount}`
+                      : null,
                   Icon: ToyBlockIcon,
                 },
                 {
-                  id: 'envelope' as GiftMode,
+                  id: 'envelope' as GiftTab,
                   label: 'Lluvia de Sobres',
                   sub: 'Aporte libre',
+                  countLabel: includeEnvelope ? '✓' : null,
                   Icon: ToyBottleIcon,
                 },
                 {
-                  id: 'other' as GiftMode,
+                  id: 'other' as GiftTab,
                   label: 'Otro / Solo ir',
                   sub: 'Detalle propio',
+                  countLabel: basketSummary.hasCustomNote || onlyAttendingNoGift ? '✓' : null,
                   Icon: ToyRockingHorseIcon,
                 },
               ].map((tab) => {
-                const active =
-                  giftMode === tab.id || (tab.id === 'other' && giftMode === 'none');
+                const active = activeGiftTab === tab.id;
                 const Icon = tab.Icon;
                 return (
                   <button
@@ -1983,15 +2192,25 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     type="button"
                     onClick={() => {
                       setErrorMsg(null);
-                      setGiftMode(tab.id);
-                      setSelectedGiftId(null);
+                      setActiveGiftTab(tab.id);
                     }}
-                    className={`min-h-[58px] p-2.5 rounded-2xl border text-center transition-all cursor-pointer active:scale-[0.97] flex flex-col items-center justify-center ${
+                    className={`relative min-h-[58px] p-2.5 rounded-2xl border text-center transition-all cursor-pointer active:scale-[0.97] flex flex-col items-center justify-center ${
                       active
                         ? 'bg-[#5a9fd4] text-white border-[#5a9fd4] shadow-sm'
                         : 'bg-white text-[#23394d] border-sky-200 hover:border-[#5a9fd4]'
                     }`}
                   >
+                    {tab.countLabel && (
+                      <span
+                        className={`absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center border shadow-xs ${
+                          active
+                            ? 'bg-white text-[#3d7fb4] border-sky-200'
+                            : 'bg-[#5e9e88] text-white border-white'
+                        }`}
+                      >
+                        {tab.countLabel}
+                      </span>
+                    )}
                     <p className="text-xs sm:text-sm font-bold leading-tight inline-flex items-center justify-center gap-1.5">
                       <Icon tone={active ? 'light' : 'pastel'} className="w-4 h-4 shrink-0" />
                       <span>{tab.label}</span>
@@ -2008,7 +2227,131 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               })}
             </div>
 
-            {giftMode === 'communal' && (
+            {/* Canastilla resumen persistente al cambiar entre pestañas */}
+            {basketSummary.totalCount > 0 ? (
+              <div className="p-4 rounded-2xl bg-sky-50/80 border border-sky-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs sm:text-sm font-bold text-[#23394d] flex items-center gap-1.5">
+                    <ShoppingBag className="w-4 h-4 text-[#5a9fd4] shrink-0" />
+                    <span>Tu canastilla de cariño</span>
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-bold text-[#3d7fb4] tabular-nums">
+                      {basketSummary.totalCount} / {MAX_BASKET_ITEMS}
+                    </span>
+                  </p>
+                  {basketSummary.totalCommunalAmount > 0 && (
+                    <span className="text-xs font-bold text-[#3d7fb4] tabular-nums">
+                      Aportes comunitarios: {formatCop(basketSummary.totalCommunalAmount)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {basketSummary.communalItems.map((item) => (
+                    <span
+                      key={item.gift.id}
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-white border border-sky-200 text-[11px] font-bold text-[#23394d]"
+                    >
+                      <span className="truncate max-w-[190px]">
+                        {item.gift.title}: {formatCop(item.requestedAmount)}
+                      </span>
+                      <span className="text-[10px] font-semibold text-[#6c8499]">
+                        ({DELIVERY_LABELS_SHORT[item.deliveryMethod]})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeCommunalGift(item.gift.id)}
+                        aria-label={`Quitar ${item.gift.title}`}
+                        className="w-5 h-5 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+
+                  {basketSummary.individualItems.map((item) => (
+                    <span
+                      key={item.gift.id}
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-white border border-emerald-200 text-[11px] font-bold text-[#23394d]"
+                    >
+                      <span className="truncate max-w-[190px]">
+                        {item.gift.title}
+                        {item.quantity > 1 ? ` ×${item.quantity}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIndividualGiftQty(item.gift.id, 0)}
+                        aria-label={`Quitar ${item.gift.title}`}
+                        className="w-5 h-5 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+
+                  {includeEnvelope && (
+                    <span className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-[#fbf5ea] border border-[#e9c68a] text-[11px] font-bold text-[#6f4b1d]">
+                      <span>Lluvia de Sobres</span>
+                      <button
+                        type="button"
+                        onClick={() => setIncludeEnvelope(false)}
+                        aria-label="Quitar Lluvia de Sobres"
+                        className="w-5 h-5 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+
+                  {basketSummary.hasCustomNote && (
+                    <span className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-white border border-indigo-200 text-[11px] font-bold text-indigo-900">
+                      <span className="truncate max-w-[180px]">
+                        Otro: {customGiftNote.trim()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomGiftNote('')}
+                        aria-label="Quitar detalle propio"
+                        className="w-5 h-5 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : onlyAttendingNoGift ? (
+              <div className="p-3.5 rounded-2xl bg-[#f5faf7] border border-[#5e9e88]/30 flex flex-wrap items-center justify-between gap-2 text-xs text-[#3b6657]">
+                <span className="font-bold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#5e9e88] shrink-0" />
+                  <span>Confirmarás solo tu asistencia (sin regalo por ahora).</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOnlyAttendingNoGift(false)}
+                  className="font-bold text-[#3d7fb4] hover:underline cursor-pointer"
+                >
+                  Quiero elegir regalos
+                </button>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-2xl bg-sky-50/60 border border-sky-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4e677d]">
+                <span>
+                  Puedes combinar regalos de distintas listas (ej. aportar al coche y también llevar pañales).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setOnlyAttendingNoGift(true);
+                  }}
+                  className="btn-cloud-secondary !min-h-[36px] text-xs !px-3.5"
+                >
+                  Solo confirmar mi asistencia sin regalo
+                </button>
+              </div>
+            )}
+
+            {activeGiftTab === 'communal' && (
               <div className="space-y-4">
                 <div className="flex flex-wrap gap-1.5">
                   {[
@@ -2051,52 +2394,60 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     )}
                   </div>
                 ) : (
-                  filteredCommunalGifts.map((gift) => (
-                    <SandPaintedGiftCard
-                      key={gift.id}
-                      gift={gift}
-                      themeVariant={themeVariant}
-                      babyName={shortBabyName}
-                      parentsNames={settings.parentsNames}
-                      groupContributors={
-                        group?.showGroupGiftActivity
-                          ? group.groupGiftActivity[gift.id] ?? []
-                          : []
-                      }
-                      isSelected={selectedGiftId === gift.id}
-                      contributionAmount={contributionAmount}
-                      deliveryMethod={deliveryMethod}
-                      nequiNumber={settings.nequiNumber}
-                      nequiQrUrl={settings.nequiQrUrl}
-                      whatsappContact={settings.whatsappContact}
-                      shortfallNote={settings.communalShortfallNote}
-                      otherAvailableCommunalGifts={otherAvailableCommunalGifts}
-                      overflowAllocations={
-                        selectedGiftId === gift.id
-                          ? communalDistribution.overflowAllocations
-                          : []
-                      }
-                      overflowToEnvelope={
-                        selectedGiftId === gift.id
-                          ? communalDistribution.overflowToEnvelope
-                          : 0
-                      }
-                      selectedOverflowTarget={overflowTarget}
-                      onSelectGift={(id) => {
-                        setErrorMsg(null);
-                        setSelectedGiftId(id);
-                      }}
-                      onChangeAmount={setContributionAmount}
-                      onChangeDeliveryMethod={setDeliveryMethod}
-                      onSelectOverflowTarget={setOverflowTarget}
-                    />
-                  ))
+                  filteredCommunalGifts.map((gift) => {
+                    const entry = communalCart[gift.id];
+                    const matchedSummary = basketSummary.communalItems.find(
+                      (i) => i.gift.id === gift.id,
+                    );
+                    const otherCandidates = communalGifts.filter(
+                      (g) => g.id !== gift.id && g.remainingAmount > 0 && !communalCart[g.id],
+                    );
+
+                    return (
+                      <SandPaintedGiftCard
+                        key={gift.id}
+                        gift={gift}
+                        themeVariant={themeVariant}
+                        babyName={shortBabyName}
+                        parentsNames={settings.parentsNames}
+                        groupContributors={
+                          group?.showGroupGiftActivity
+                            ? group.groupGiftActivity[gift.id] ?? []
+                            : []
+                        }
+                        isSelected={Boolean(entry)}
+                        contributionAmount={entry?.amount ?? 100000}
+                        deliveryMethod={entry?.deliveryMethod ?? 'nequi_llave'}
+                        nequiNumber={settings.nequiNumber}
+                        nequiQrUrl={settings.nequiQrUrl}
+                        whatsappContact={settings.whatsappContact}
+                        shortfallNote={settings.communalShortfallNote}
+                        otherAvailableCommunalGifts={otherCandidates}
+                        overflowAllocations={matchedSummary?.overflowAllocations ?? []}
+                        overflowToEnvelope={matchedSummary?.overflowToEnvelope ?? 0}
+                        selectedOverflowTarget={
+                          entry?.overflowTarget ?? otherCandidates[0]?.id ?? 'envelope'
+                        }
+                        onSelectGift={addCommunalGift}
+                        onRemoveGift={removeCommunalGift}
+                        onChangeAmount={(amount) =>
+                          updateCommunalGiftEntry(gift.id, { amount })
+                        }
+                        onChangeDeliveryMethod={(method) =>
+                          updateCommunalGiftEntry(gift.id, { deliveryMethod: method })
+                        }
+                        onSelectOverflowTarget={(target) =>
+                          updateCommunalGiftEntry(gift.id, { overflowTarget: target })
+                        }
+                      />
+                    );
+                  })
                 )}
               </div>
             )}
 
             {/* Regalos Individuales con cupos múltiples */}
-            {giftMode === 'individual' && (
+            {activeGiftTab === 'individual' && (
               <div className="space-y-4">
                 <div className="flex flex-wrap gap-1.5">
                   {[
@@ -2137,7 +2488,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {filteredIndividualGifts.map((gift) => {
-                      const isSelected = selectedGiftId === gift.id;
+                      const selectedQty = individualCart[gift.id] ?? 0;
+                      const isSelected = selectedQty > 0;
 
                       return (
                         <div
@@ -2218,33 +2570,59 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                                   ? `¡Los ${gift.maxUnits} cupos ya fueron elegidos con cariño!`
                                   : '¡Ya fue elegido con mucho cariño!'}
                               </span>
+                            ) : isSelected ? (
+                              <div className="w-full flex flex-wrap items-center gap-2">
+                                {gift.remainingUnits > 1 ? (
+                                  <div className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 p-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setIndividualGiftQty(gift.id, selectedQty - 1)}
+                                      aria-label={`Restar un cupo de ${gift.title}`}
+                                      className="w-8 h-8 rounded-full bg-white border border-sky-200 flex items-center justify-center text-[#23394d] cursor-pointer active:scale-95"
+                                    >
+                                      <Minus className="w-3.5 h-3.5" />
+                                    </button>
+                                    <span className="min-w-[26px] text-center text-sm font-bold text-[#23394d] tabular-nums">
+                                      {selectedQty}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        selectedQty >= gift.remainingUnits ||
+                                        basketSummary.totalCount >= MAX_BASKET_ITEMS
+                                      }
+                                      onClick={() => setIndividualGiftQty(gift.id, selectedQty + 1)}
+                                      aria-label={`Sumar un cupo de ${gift.title}`}
+                                      className="w-8 h-8 rounded-full bg-[#5a9fd4] text-white flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>En tu canastilla</span>
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setIndividualGiftQty(gift.id, 0)}
+                                  className="ml-auto btn-cloud-secondary !min-h-[40px] text-xs !px-3.5 text-rose-700 border-rose-200 hover:bg-rose-50"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  <span>Quitar</span>
+                                </button>
+                              </div>
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setErrorMsg(null);
-                                  setSelectedGiftId(gift.id);
-                                }}
-                                className={
-                                  isSelected
-                                    ? 'btn-cloud-primary !min-h-[44px] text-xs flex-1'
-                                    : 'btn-cloud-secondary !min-h-[44px] text-xs flex-1'
-                                }
+                                onClick={() => setIndividualGiftQty(gift.id, 1)}
+                                className="btn-cloud-secondary !min-h-[44px] text-xs flex-1"
                               >
-                                {isSelected ? (
-                                  <>
-                                    <ToyBlockIcon tone="light" className="w-4 h-4 shrink-0" />
-                                    <span>Elegido por ti</span>
-                                    <Check className="w-4 h-4 shrink-0" />
-                                  </>
-                                ) : (
-                                  <>
-                                    <ToyBlockIcon className="w-4 h-4 shrink-0" />
-                                    <span>
-                                      {gift.maxUnits > 1 ? 'Apartar 1 cupo' : 'Elegir este regalo'}
-                                    </span>
-                                  </>
-                                )}
+                                <ToyBlockIcon className="w-4 h-4 shrink-0" />
+                                <span>
+                                  {gift.maxUnits > 1 ? 'Apartar 1 cupo' : 'Elegir este regalo'}
+                                </span>
                               </button>
                             )}
                           </div>
@@ -2256,7 +2634,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               </div>
             )}
 
-            {giftMode === 'envelope' && (
+            {activeGiftTab === 'envelope' && (
               <div className="p-5 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a]/80 space-y-3">
                 <h4 className="font-storybook text-2xl font-bold text-[#23394d]">
                   Lluvia de Sobres con Amor
@@ -2266,6 +2644,41 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   <strong className="text-[#23394d] tabular-nums">{settings.nequiNumber}</strong>.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      if (!includeEnvelope) {
+                        if (basketSummary.totalCount >= MAX_BASKET_ITEMS) {
+                          setErrorMsg(
+                            `Puedes elegir máximo ${MAX_BASKET_ITEMS} regalos o cupos por confirmación.`,
+                          );
+                          return;
+                        }
+                        setOnlyAttendingNoGift(false);
+                        setIncludeEnvelope(true);
+                      } else {
+                        setIncludeEnvelope(false);
+                      }
+                    }}
+                    className={
+                      includeEnvelope
+                        ? 'btn-cloud-primary !min-h-[44px] text-xs'
+                        : 'btn-cloud-secondary !min-h-[44px] text-xs border-[#d8a35d]'
+                    }
+                  >
+                    {includeEnvelope ? (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Lluvia de Sobres incluida (Quitar)</span>
+                      </>
+                    ) : (
+                      <>
+                        <ToyBottleIcon className="w-4 h-4" />
+                        <span>Sumar Lluvia de Sobres a mi canastilla</span>
+                      </>
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={handleCopyNequi}
@@ -2328,59 +2741,59 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               </div>
             )}
 
-            {(giftMode === 'other' || giftMode === 'none') && (
+            {activeGiftTab === 'other' && (
               <div className="p-5 rounded-2xl bg-sky-50/75 border border-sky-200/70 space-y-4">
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setGiftMode('other')}
-                    className={`min-h-[42px] px-4 rounded-full text-xs font-bold border cursor-pointer ${
-                      giftMode === 'other'
-                        ? 'bg-[#5a9fd4] text-white border-[#5a9fd4]'
-                        : 'bg-white text-[#23394d] border-sky-200'
-                    }`}
+                <div>
+                  <label
+                    htmlFor="customGiftNote"
+                    className="block text-sm font-bold text-[#23394d] mb-1.5"
                   >
-                    Llevaré otro detalle sorpresa
-                  </button>
+                    ¿Qué otro detalle te gustaría llevar? (se suma a tu canastilla)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
+                      <ToyRockingHorseIcon className="w-5 h-5" />
+                    </span>
+                    <input
+                      id="customGiftNote"
+                      type="text"
+                      value={customGiftNote}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val.trim()) setOnlyAttendingNoGift(false);
+                        setCustomGiftNote(val);
+                      }}
+                      placeholder="Ej: Ropita, cobijita tejida o detalle sorpresa"
+                      className="cloud-input cloud-input-toy"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-sky-200/70 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-[#4e677d]">
+                    ¿Prefieres solo confirmar asistencia sin elegir regalo?
+                  </p>
                   <button
                     type="button"
                     onClick={() => {
-                      setGiftMode('none');
+                      setErrorMsg(null);
+                      setCommunalCart({});
+                      setIndividualCart({});
+                      setIncludeEnvelope(false);
                       setCustomGiftNote('');
+                      setOnlyAttendingNoGift(true);
                     }}
-                    className={`min-h-[42px] px-4 rounded-full text-xs font-bold border cursor-pointer ${
-                      giftMode === 'none'
-                        ? 'bg-[#5a9fd4] text-white border-[#5a9fd4]'
-                        : 'bg-white text-[#23394d] border-sky-200'
+                    className={`min-h-[42px] px-4 rounded-full text-xs font-bold border cursor-pointer transition-colors ${
+                      onlyAttendingNoGift
+                        ? 'bg-[#5e9e88] text-white border-[#5e9e88]'
+                        : 'bg-white text-[#23394d] border-sky-200 hover:border-[#5a9fd4]'
                     }`}
                   >
-                    Solo confirmar mi asistencia
+                    {onlyAttendingNoGift
+                      ? '✓ Solo confirmaré mi asistencia sin regalo'
+                      : 'Solo confirmar mi asistencia sin regalo'}
                   </button>
                 </div>
-
-                {giftMode === 'other' && (
-                  <div>
-                    <label
-                      htmlFor="customGiftNote"
-                      className="block text-sm font-bold text-[#23394d] mb-1.5"
-                    >
-                      ¿Qué detalle te gustaría llevar? (opcional, puedes dejarlo en blanco si es sorpresa)
-                    </label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2">
-                        <ToyRockingHorseIcon className="w-5 h-5" />
-                      </span>
-                      <input
-                        id="customGiftNote"
-                        type="text"
-                        value={customGiftNote}
-                        onChange={(e) => setCustomGiftNote(e.target.value)}
-                        placeholder="Ej: Pañales etapa RN, ropita o detalle sorpresa"
-                        className="cloud-input cloud-input-toy"
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
             )}
           </div>
@@ -2475,24 +2888,32 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               {!hasNominalMembers && compiledCompanionsNotes && !alreadyRegisteredByFamily && (
                 <p>• Acompañantes: {compiledCompanionsNotes}</p>
               )}
-              <p>
-                • Regalo:{' '}
-                {selectedGift
-                  ? giftMode === 'communal'
-                    ? `${formatCop(communalDistribution.primaryAmount)} para ${selectedGift.title}` +
-                      communalDistribution.overflowAllocations
-                        .map((a) => ` + ${formatCop(a.amount)} para ${a.giftTitle}`)
-                        .join('') +
-                      (communalDistribution.overflowToEnvelope > 0
-                        ? ` + ${formatCop(communalDistribution.overflowToEnvelope)} a Lluvia de Sobres`
-                        : '')
-                    : selectedGift.title
-                  : giftMode === 'envelope'
-                    ? 'Lluvia de sobres'
-                    : giftMode === 'other'
-                      ? customGiftNote || 'Otro detalle sorpresa'
-                      : 'Solo confirmación de asistencia'}
-              </p>
+              <div className="space-y-1">
+                <p>• Regalos:</p>
+                {basketSummary.totalCount === 0 ? (
+                  <p className="pl-3">Solo confirmación de asistencia</p>
+                ) : (
+                  <ul className="pl-4 list-disc space-y-0.5">
+                    {basketSummary.communalItems.map((item) => (
+                      <li key={item.gift.id}>
+                        {formatCop(item.primaryAmount)} para <strong>{item.gift.title}</strong> ({DELIVERY_LABELS_SHORT[item.deliveryMethod]})
+                        {item.overflowAllocations.map((a) => ` + ${formatCop(a.amount)} para ${a.giftTitle}`).join('')}
+                        {item.overflowToEnvelope > 0 ? ` + ${formatCop(item.overflowToEnvelope)} a Lluvia de Sobres` : ''}
+                      </li>
+                    ))}
+                    {basketSummary.individualItems.map((item) => (
+                      <li key={item.gift.id}>
+                        <strong>{item.gift.title}</strong>
+                        {item.quantity > 1 ? ` ×${item.quantity}` : ''} (En persona)
+                      </li>
+                    ))}
+                    {includeEnvelope && <li>Lluvia de Sobres</li>}
+                    {basketSummary.hasCustomNote && (
+                      <li>Otro detalle: {customGiftNote.trim()}</li>
+                    )}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
         )}

@@ -19,8 +19,11 @@ import type {
   CommunalAllocationResult,
   ContributionStatus,
   DatabaseState,
+  DeliveryMethod,
   EventSettings,
   FamilySide,
+  GiftCategory,
+  GiftMode,
   GiftRecord,
   GroupMember,
   GroupPoolPledgeRecord,
@@ -1286,12 +1289,57 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   allocations: CommunalAllocationResult[];
   overflowToEnvelope: number;
 }> {
-  const overflowToEnvelope = input.giftMode === 'communal' ? input.overflowToEnvelope ?? 0 : 0;
+  const isMultiGiftMode = (input.giftSelections?.length ?? 0) > 0;
+  const overflowToEnvelope =
+    input.giftMode === 'communal' || isMultiGiftMode ? input.overflowToEnvelope ?? 0 : 0;
+
+  const requestedMultiItems: Array<{
+    giftId: string;
+    category: GiftCategory;
+    amount: number;
+    quantity: number;
+    deliveryMethod: DeliveryMethod;
+  }> = isMultiGiftMode
+    ? [
+        ...(input.giftSelections ?? []).map((item) => ({
+          giftId: item.giftId,
+          category: item.category,
+          amount: Math.max(0, item.amount ?? 0),
+          quantity: Math.max(1, item.quantity ?? 1),
+          deliveryMethod: (item.deliveryMethod ||
+            (item.category === 'communal' ? 'nequi_llave' : 'in_person')) as DeliveryMethod,
+        })),
+        ...(input.overflowAllocations ?? []).map((alloc) => ({
+          giftId: alloc.giftId,
+          category: 'communal' as GiftCategory,
+          amount: Math.max(0, alloc.amount),
+          quantity: 1,
+          deliveryMethod: (input.deliveryMethod || 'nequi_llave') as DeliveryMethod,
+        })),
+      ]
+    : [];
+
+  const hasMultiCommunal = requestedMultiItems.some((item) => item.category === 'communal');
+  const hasMultiIndividual = requestedMultiItems.some((item) => item.category === 'individual');
+  const effectiveGiftMode: GiftMode = isMultiGiftMode
+    ? hasMultiCommunal
+      ? 'communal'
+      : hasMultiIndividual
+        ? 'individual'
+        : input.includeEnvelope
+          ? 'envelope'
+          : input.customGiftNote?.trim()
+            ? 'other'
+            : 'none'
+    : input.giftMode;
 
   const buildCustomGiftNote = (): string | null => {
     const parts: string[] = [];
     if (input.customGiftNote?.trim()) {
       parts.push(input.customGiftNote.trim());
+    }
+    if (input.includeEnvelope && effectiveGiftMode !== 'envelope') {
+      parts.push('También participará con Lluvia de Sobres');
     }
     if (overflowToEnvelope > 0) {
       parts.push(
@@ -1344,8 +1392,100 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
       let giftTitle: string | null = null;
       let targetGift: GiftRecord | undefined;
       const allocations: CommunalAllocationResult[] = [];
+      const contributionRowsToInsert: Array<{
+        giftId: string;
+        amount: number;
+        deliveryMethod: DeliveryMethod;
+      }> = [];
 
-      if (input.giftMode === 'communal' || input.giftMode === 'individual') {
+      if (isMultiGiftMode) {
+        for (const reqItem of requestedMultiItems) {
+          const itemGift = state.gifts.find((g) => g.id === reqItem.giftId && g.isActive);
+          if (!itemGift) {
+            throw new ApiError('Uno de los regalos seleccionados ya no está disponible.', 404);
+          }
+          if (itemGift.category !== reqItem.category) {
+            throw new ApiError(`El tipo de regalo no coincide para "${itemGift.title}".`, 400);
+          }
+
+          if (reqItem.category === 'individual') {
+            const maxUnits = Math.max(1, itemGift.maxUnits ?? 1);
+            const reservedCount = state.contributions.filter(
+              (c) => c.giftId === itemGift.id,
+            ).length;
+            let expandedUnits = false;
+
+            if (reservedCount + reqItem.quantity > maxUnits) {
+              if (input.autoExpandExhaustedIndividual) {
+                itemGift.maxUnits = Math.min(50, reservedCount + reqItem.quantity);
+                expandedUnits = true;
+              } else {
+                throw new ApiError(
+                  `El regalo "${itemGift.title}" ya completó todos sus cupos disponibles con mucho cariño. Por favor ajústalo en tu canastilla.`,
+                  409,
+                );
+              }
+            }
+
+            allocations.push({
+              giftId: itemGift.id,
+              giftTitle: itemGift.title,
+              amount: itemGift.targetAmount,
+              category: 'individual',
+              quantity: reqItem.quantity,
+              deliveryMethod: reqItem.deliveryMethod,
+              expandedUnits,
+            });
+
+            for (let u = 0; u < reqItem.quantity; u += 1) {
+              contributionRowsToInsert.push({
+                giftId: itemGift.id,
+                amount: itemGift.targetAmount,
+                deliveryMethod: reqItem.deliveryMethod,
+              });
+            }
+          } else {
+            const liveCollected = state.contributions
+              .filter((c) => c.giftId === itemGift.id)
+              .reduce((sum, c) => sum + Math.max(0, Number(c.amount) || 0), 0);
+            const liveRemaining = Math.max(0, itemGift.targetAmount - liveCollected);
+
+            if (liveRemaining <= 0) {
+              throw new ApiError(
+                `El regalo "${itemGift.title}" ya completó el 100% de su meta con mucho cariño. Por favor ajústalo en tu canastilla.`,
+                409,
+              );
+            }
+            if (reqItem.amount > liveRemaining) {
+              throw new ApiError(
+                `A "${itemGift.title}" solo le faltan ${formatCop(liveRemaining)} para completarse al 100%. Ajusta el monto en tu canastilla.`,
+                409,
+              );
+            }
+
+            allocations.push({
+              giftId: itemGift.id,
+              giftTitle: itemGift.title,
+              amount: reqItem.amount,
+              category: 'communal',
+              quantity: 1,
+              deliveryMethod: reqItem.deliveryMethod,
+              expandedUnits: false,
+            });
+
+            contributionRowsToInsert.push({
+              giftId: itemGift.id,
+              amount: reqItem.amount,
+              deliveryMethod: reqItem.deliveryMethod,
+            });
+          }
+
+          if (!targetGift) {
+            targetGift = itemGift;
+          }
+        }
+        giftTitle = allocations.map((a) => a.giftTitle).join(' + ') || null;
+      } else if (input.giftMode === 'communal' || input.giftMode === 'individual') {
         targetGift = state.gifts.find((g) => g.id === input.selectedGiftId && g.isActive);
         if (!targetGift) {
           throw new ApiError('El regalo elegido no está disponible.', 404);
@@ -1432,7 +1572,7 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
         childrenCount: effectiveChildren,
         companionsNotes: effectiveCompanionsNotes,
         groupSlug: matchedGroup ? matchedGroup.slug : input.groupSlug ?? null,
-        giftMode: input.giftMode,
+        giftMode: effectiveGiftMode,
         selectedGiftId: targetGift?.id ?? null,
         customGiftNote: buildCustomGiftNote(),
         dedicationMessage: input.dedicationMessage ?? null,
@@ -1443,7 +1583,23 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
 
       state.rsvps.unshift(newRsvp);
 
-      if (targetGift) {
+      if (isMultiGiftMode && contributionRowsToInsert.length > 0) {
+        for (let i = contributionRowsToInsert.length - 1; i >= 0; i -= 1) {
+          const row = contributionRowsToInsert[i];
+          const contribution: PrivateContribution = {
+            id: crypto.randomUUID(),
+            giftId: row.giftId,
+            rsvpId,
+            contributorName: input.guestName,
+            contributorPhone: input.guestPhone,
+            amount: row.amount,
+            deliveryMethod: row.deliveryMethod,
+            status: 'pending',
+            createdAt: now,
+          };
+          state.contributions.unshift(contribution);
+        }
+      } else if (targetGift) {
         const delivery =
           input.giftMode === 'communal'
             ? input.deliveryMethod || 'nequi_llave'
@@ -1520,6 +1676,251 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   });
   if (conflict) {
     throw new ApiError(conflict.message, 409, conflict.code, conflict.details);
+  }
+
+  if (isMultiGiftMode) {
+    const { data: multiRpcData, error: multiRpcError } = await supabase.rpc(
+      'create_rsvp_multi_gift',
+      {
+        p_guest_name: input.guestName,
+        p_guest_phone: input.guestPhone,
+        p_attending: effectiveAttending,
+        p_adults_count: effectiveAdults,
+        p_children_count: effectiveChildren,
+        p_companions_notes: effectiveCompanionsNotes,
+        p_group_slug: matchedGroup ? matchedGroup.slug : input.groupSlug ?? null,
+        p_gift_mode: effectiveGiftMode,
+        p_selected_gift_id: requestedMultiItems[0]?.giftId ?? null,
+        p_custom_gift_note: buildCustomGiftNote(),
+        p_dedication_message: input.dedicationMessage ?? null,
+        p_show_dedication_publicly: Boolean(input.dedicationMessage?.trim()),
+        p_public_display_alias: input.publicDisplayAlias ?? null,
+        p_gift_items: requestedMultiItems,
+        p_already_registered_by_family: Boolean(input.alreadyRegisteredByFamily),
+        p_confirmed_member_ids: effectiveMemberIds,
+        p_auto_expand_individual_units: Boolean(input.autoExpandExhaustedIndividual),
+      },
+    );
+
+    if (!multiRpcError && multiRpcData) {
+      const parsedRpc = multiRpcData as {
+        rsvpId: string;
+        giftTitle: string | null;
+        allocations?: CommunalAllocationResult[];
+      };
+      return {
+        rsvpId: String(parsedRpc.rsvpId),
+        giftTitle:
+          (parsedRpc.allocations ?? []).map((a) => a.giftTitle).join(' + ') ||
+          parsedRpc.giftTitle ||
+          null,
+        allocations: parsedRpc.allocations ?? [],
+        overflowToEnvelope,
+      };
+    }
+
+    if (multiRpcError) {
+      const msg = multiRpcError.message || '';
+      const isMissingRpc =
+        multiRpcError.code === '42883' ||
+        multiRpcError.code === 'PGRST202' ||
+        msg.toLowerCase().includes('could not find the function');
+
+      if (!isMissingRpc) {
+        if (msg.startsWith('CONFLICT_OPEN_GROUP_LIMIT:')) {
+          throw new ApiError(
+            msg.slice('CONFLICT_OPEN_GROUP_LIMIT:'.length).trim(),
+            409,
+            'OPEN_GROUP_LIMIT_EXCEEDED',
+          );
+        }
+        if (msg.startsWith('CONFLICT_MEMBERS:')) {
+          throw new ApiError(
+            msg.slice('CONFLICT_MEMBERS:'.length).trim(),
+            409,
+            'MEMBERS_ALREADY_CONFIRMED',
+          );
+        }
+        if (msg.startsWith('CONFLICT_GROUP_SEATS:')) {
+          throw new ApiError(
+            msg.slice('CONFLICT_GROUP_SEATS:'.length).trim(),
+            409,
+            'GROUP_SEATS_EXCEEDED',
+          );
+        }
+        if (msg.startsWith('CONFLICT:')) {
+          throw new ApiError(msg.slice('CONFLICT:'.length).trim(), 409);
+        }
+        if (msg.startsWith('NOT_FOUND:')) {
+          throw new ApiError(msg.slice('NOT_FOUND:'.length).trim(), 404);
+        }
+        if (msg.startsWith('BAD_REQUEST:')) {
+          throw new ApiError(msg.slice('BAD_REQUEST:'.length).trim(), 400);
+        }
+        throw new Error(msg);
+      }
+    }
+
+    // Respaldo automático si aún no se ha ejecutado la migración 008 en Supabase
+    const multiGiftIds = Array.from(new Set(requestedMultiItems.map((i) => i.giftId)));
+    const [giftRowsRes, contribRowsRes] = await Promise.all([
+      supabase.from('gifts').select('*').in('id', multiGiftIds).eq('is_active', true),
+      supabase.from('gift_contributions').select('gift_id, amount').in('gift_id', multiGiftIds),
+    ]);
+    if (giftRowsRes.error) throw new Error(giftRowsRes.error.message);
+    if (contribRowsRes.error) throw new Error(contribRowsRes.error.message);
+
+    const giftById = new Map((giftRowsRes.data || []).map((row) => [String(row.id), mapGiftFromDb(row)]));
+    const contribRows = contribRowsRes.data || [];
+    const fallbackAllocations: CommunalAllocationResult[] = [];
+    const fallbackContribInserts: Array<{
+      gift_id: string;
+      contributor_name: string;
+      contributor_phone: string;
+      amount: number;
+      delivery_method: DeliveryMethod;
+      status: 'pending';
+    }> = [];
+
+    for (const reqItem of requestedMultiItems) {
+      const itemGift = giftById.get(reqItem.giftId);
+      if (!itemGift) {
+        throw new ApiError('Uno de los regalos seleccionados ya no está disponible.', 404);
+      }
+      if (itemGift.category !== reqItem.category) {
+        throw new ApiError(`El tipo de regalo no coincide para "${itemGift.title}".`, 400);
+      }
+
+      if (reqItem.category === 'individual') {
+        const maxUnits = Math.max(1, itemGift.maxUnits ?? 1);
+        const reservedCount = contribRows.filter((r) => String(r.gift_id) === itemGift.id).length;
+        let expandedUnits = false;
+
+        if (reservedCount + reqItem.quantity > maxUnits) {
+          if (input.autoExpandExhaustedIndividual) {
+            const nextMax = Math.min(50, reservedCount + reqItem.quantity);
+            await supabase.from('gifts').update({ max_units: nextMax }).eq('id', itemGift.id);
+            expandedUnits = true;
+          } else {
+            throw new ApiError(
+              `El regalo "${itemGift.title}" ya completó todos sus cupos disponibles con mucho cariño. Por favor ajústalo en tu canastilla.`,
+              409,
+            );
+          }
+        }
+
+        fallbackAllocations.push({
+          giftId: itemGift.id,
+          giftTitle: itemGift.title,
+          amount: itemGift.targetAmount,
+          category: 'individual',
+          quantity: reqItem.quantity,
+          deliveryMethod: reqItem.deliveryMethod,
+          expandedUnits,
+        });
+
+        for (let u = 0; u < reqItem.quantity; u += 1) {
+          fallbackContribInserts.push({
+            gift_id: itemGift.id,
+            contributor_name: input.guestName,
+            contributor_phone: input.guestPhone,
+            amount: itemGift.targetAmount,
+            delivery_method: reqItem.deliveryMethod,
+            status: 'pending',
+          });
+        }
+      } else {
+        const liveCollected = contribRows
+          .filter((r) => String(r.gift_id) === itemGift.id)
+          .reduce((sum, row) => sum + Math.max(0, Number(row.amount) || 0), 0);
+        const liveRemaining = Math.max(0, itemGift.targetAmount - liveCollected);
+
+        if (liveRemaining <= 0) {
+          throw new ApiError(
+            `El regalo "${itemGift.title}" ya completó el 100% de su meta con mucho cariño. Por favor ajústalo en tu canastilla.`,
+            409,
+          );
+        }
+        if (reqItem.amount > liveRemaining) {
+          throw new ApiError(
+            `A "${itemGift.title}" solo le faltan ${formatCop(liveRemaining)} para completarse al 100%. Ajusta el monto en tu canastilla.`,
+            409,
+          );
+        }
+
+        fallbackAllocations.push({
+          giftId: itemGift.id,
+          giftTitle: itemGift.title,
+          amount: reqItem.amount,
+          category: 'communal',
+          quantity: 1,
+          deliveryMethod: reqItem.deliveryMethod,
+          expandedUnits: false,
+        });
+
+        fallbackContribInserts.push({
+          gift_id: itemGift.id,
+          contributor_name: input.guestName,
+          contributor_phone: input.guestPhone,
+          amount: reqItem.amount,
+          delivery_method: reqItem.deliveryMethod,
+          status: 'pending',
+        });
+      }
+    }
+
+    const baseMultiRsvpRow = {
+      guest_name: input.guestName,
+      guest_phone: input.guestPhone,
+      attending: effectiveAttending,
+      adults_count: effectiveAdults,
+      children_count: effectiveChildren,
+      companions_notes: effectiveCompanionsNotes,
+      group_slug: matchedGroup ? matchedGroup.slug : input.groupSlug ?? null,
+      gift_mode: effectiveGiftMode,
+      selected_gift_id: requestedMultiItems[0]?.giftId ?? null,
+      custom_gift_note: buildCustomGiftNote(),
+      dedication_message: input.dedicationMessage ?? null,
+      show_dedication_publicly: Boolean(input.dedicationMessage?.trim()),
+      public_display_alias: input.publicDisplayAlias ?? null,
+    };
+
+    let { data: rsvpInserted, error: rsvpErr } = await supabase
+      .from('rsvps')
+      .insert({
+        ...baseMultiRsvpRow,
+        already_registered_by_family: Boolean(input.alreadyRegisteredByFamily),
+        confirmed_member_ids: effectiveMemberIds,
+      })
+      .select('id')
+      .single();
+
+    if (rsvpErr && isMissingColumnError(rsvpErr)) {
+      const retry = await supabase.from('rsvps').insert(baseMultiRsvpRow).select('id').single();
+      rsvpInserted = retry.data;
+      rsvpErr = retry.error;
+    }
+
+    if (rsvpErr || !rsvpInserted) {
+      throw new Error(rsvpErr?.message || 'No se pudo guardar la confirmación.');
+    }
+
+    if (fallbackContribInserts.length > 0) {
+      const { error: contribErr } = await supabase.from('gift_contributions').insert(
+        fallbackContribInserts.map((row) => ({ ...row, rsvp_id: rsvpInserted.id })),
+      );
+      if (contribErr) {
+        await supabase.from('rsvps').delete().eq('id', rsvpInserted.id);
+        throw new Error(contribErr.message);
+      }
+    }
+
+    return {
+      rsvpId: String(rsvpInserted.id),
+      giftTitle: fallbackAllocations.map((a) => a.giftTitle).join(' + ') || null,
+      allocations: fallbackAllocations,
+      overflowToEnvelope,
+    };
   }
 
   const rpcAllocationsPayload =

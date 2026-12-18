@@ -10,6 +10,7 @@ import {
   MessageCircle,
   QrCode,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
 import { resolveThemedImageUrl } from '@/lib/theme-assets';
@@ -41,6 +42,7 @@ interface SandPaintedGiftCardProps {
   overflowToEnvelope: number;
   selectedOverflowTarget: string;
   onSelectGift: (giftId: string) => void;
+  onRemoveGift?: (giftId: string) => void;
   onChangeAmount: (amount: number) => void;
   onChangeDeliveryMethod: (method: DeliveryMethod) => void;
   onSelectOverflowTarget: (target: string) => void;
@@ -99,6 +101,7 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
   overflowToEnvelope,
   selectedOverflowTarget,
   onSelectGift,
+  onRemoveGift,
   onChangeAmount,
   onChangeDeliveryMethod,
   onSelectOverflowTarget,
@@ -394,28 +397,40 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
                 <span>Meta completa · Elige otro regalo disponible</span>
               </span>
             ) : (
-              <button
-                type="button"
-                onClick={() => onSelectGift(gift.id)}
-                className={
-                  isSelected
-                    ? 'btn-cloud-primary !min-h-[44px] text-sm !px-5'
-                    : 'btn-cloud-secondary !min-h-[44px] text-sm !px-5'
-                }
-              >
-                {isSelected ? (
-                  <>
-                    <ToyStackingRingsIcon tone="light" className="w-4 h-4 shrink-0" />
-                    <span>Aportaré mi granito aquí</span>
-                    <Check className="w-4 h-4 shrink-0" />
-                  </>
-                ) : (
-                  <>
-                    <ToyStackingRingsIcon className="w-4 h-4 shrink-0" />
-                    <span>Sumar mi granito de arena</span>
-                  </>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSelectGift(gift.id)}
+                  className={
+                    isSelected
+                      ? 'btn-cloud-primary !min-h-[44px] text-sm !px-5'
+                      : 'btn-cloud-secondary !min-h-[44px] text-sm !px-5'
+                  }
+                >
+                  {isSelected ? (
+                    <>
+                      <ToyStackingRingsIcon tone="light" className="w-4 h-4 shrink-0" />
+                      <span>Aportaré mi granito aquí</span>
+                      <Check className="w-4 h-4 shrink-0" />
+                    </>
+                  ) : (
+                    <>
+                      <ToyStackingRingsIcon className="w-4 h-4 shrink-0" />
+                      <span>Sumar mi granito de arena</span>
+                    </>
+                  )}
+                </button>
+                {isSelected && onRemoveGift && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveGift(gift.id)}
+                    className="btn-cloud-secondary !min-h-[44px] text-xs !px-3.5 text-rose-700 border-rose-200 hover:bg-rose-50"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Quitar</span>
+                  </button>
                 )}
-              </button>
+              </>
             )}
           </div>
         </div>

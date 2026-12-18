@@ -17,6 +17,13 @@ export interface ClientNameOverlapResult {
   matchedCompanions: Array<{ name: string; entryFirstName: string }>;
 }
 
+export interface ServerPhoneDuplicateResult {
+  duplicatePhone: boolean;
+  scope: 'same_group' | 'other_link' | null;
+  matchedByFirstName: string | null;
+  matchedMemberId: string | null;
+}
+
 export interface ServerGroupConflict {
   code: FamilyConflictCode;
   message: string;
@@ -92,8 +99,14 @@ export function namesLikelyMatch(nameA: string, nameB: string): boolean {
 }
 
 export function normalizePhoneDigits(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
-  if (digits.startsWith('57') && digits.length === 12) {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length >= 9 && digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 14 && digits.startsWith('5757')) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 12 && digits.startsWith('57')) {
     return digits.slice(-10);
   }
   return digits;
@@ -292,6 +305,135 @@ export function findClientNameOverlaps(
   return { matchedSelf, matchedCompanions };
 }
 
+function findRsvpConfirmingMember(
+  member: { id: string; name: string },
+  groupSeatBearingRsvps: PrivateRsvp[],
+): PrivateRsvp | undefined {
+  const direct = groupSeatBearingRsvps.find((r) =>
+    (r.confirmedMemberIds ?? []).includes(member.id),
+  );
+  if (direct) return direct;
+
+  return groupSeatBearingRsvps.find((r) => {
+    if ((r.confirmedMemberIds ?? []).length > 0) return false;
+    const people = [r.guestName, ...parseCompanionNamesList(r.companionsNotes)];
+    return people.some((person) => namesLikelyMatch(person, member.name));
+  });
+}
+
+export function findServerPhoneDuplicate(params: {
+  guestPhone: string;
+  group: InvitationGroup | null | undefined;
+  allRsvps: PrivateRsvp[];
+  allGroups: InvitationGroup[];
+}): ServerPhoneDuplicateResult {
+  const { guestPhone, group, allRsvps, allGroups } = params;
+  const normalizedPhone = normalizePhoneDigits(guestPhone);
+
+  if (normalizedPhone.length < 7) {
+    return {
+      duplicatePhone: false,
+      scope: null,
+      matchedByFirstName: null,
+      matchedMemberId: null,
+    };
+  }
+
+  const seatBearingRsvps = allRsvps.filter(isSeatBearingAttendance);
+
+  const matchedMember =
+    group && !group.isOpenGroup && (group.members?.length ?? 0) > 0
+      ? (group.members ?? []).find(
+          (m) =>
+            m.phone &&
+            normalizePhoneDigits(m.phone).length >= 7 &&
+            normalizePhoneDigits(m.phone) === normalizedPhone,
+        )
+      : undefined;
+  const matchedMemberId = matchedMember?.id ?? null;
+
+  if (group) {
+    const groupSlugLower = group.slug.trim().toLowerCase();
+    const sameGroupRsvps = seatBearingRsvps.filter(
+      (r) => r.groupSlug?.trim().toLowerCase() === groupSlugLower,
+    );
+
+    const samePhoneRsvp = sameGroupRsvps.find(
+      (r) => normalizePhoneDigits(r.guestPhone) === normalizedPhone,
+    );
+    if (samePhoneRsvp) {
+      const firstName = group.showGroupAttendees
+        ? samePhoneRsvp.guestName.trim().split(/\s+/)[0] || 'otro invitado'
+        : null;
+      return {
+        duplicatePhone: true,
+        scope: 'same_group',
+        matchedByFirstName: firstName,
+        matchedMemberId,
+      };
+    }
+
+    if (matchedMember) {
+      const confirmedMemberRsvp = findRsvpConfirmingMember(matchedMember, sameGroupRsvps);
+      if (confirmedMemberRsvp) {
+        const firstName = group.showGroupAttendees
+          ? confirmedMemberRsvp.guestName.trim().split(/\s+/)[0] || 'un familiar'
+          : null;
+        return {
+          duplicatePhone: true,
+          scope: 'same_group',
+          matchedByFirstName: firstName,
+          matchedMemberId,
+        };
+      }
+    }
+  }
+
+  // Coincidencia directa por teléfono en enlace general (/) u otro grupo (sin filtrar nombres)
+  const crossPhoneRsvp = seatBearingRsvps.find(
+    (r) => normalizePhoneDigits(r.guestPhone) === normalizedPhone,
+  );
+  if (crossPhoneRsvp) {
+    return {
+      duplicatePhone: true,
+      scope: 'other_link',
+      matchedByFirstName: null,
+      matchedMemberId,
+    };
+  }
+
+  // Coincidencia contra integrante nominal confirmado en cualquier otro grupo (sin filtrar nombres)
+  for (const g of allGroups) {
+    if (!g.members || g.members.length === 0) continue;
+    const gSlugLower = g.slug.trim().toLowerCase();
+    const gRsvps = seatBearingRsvps.filter(
+      (r) => r.groupSlug?.trim().toLowerCase() === gSlugLower,
+    );
+    if (gRsvps.length === 0) continue;
+
+    for (const member of g.members) {
+      if (!member.phone) continue;
+      const memberDigits = normalizePhoneDigits(member.phone);
+      if (memberDigits.length < 7 || memberDigits !== normalizedPhone) continue;
+      if (findRsvpConfirmingMember(member, gRsvps)) {
+        return {
+          duplicatePhone: true,
+          scope: 'other_link',
+          matchedByFirstName: null,
+          matchedMemberId,
+        };
+      }
+    }
+  }
+
+  return {
+    duplicatePhone: false,
+    scope: null,
+    matchedByFirstName: null,
+    matchedMemberId,
+  };
+}
+
 export function findServerGroupConflicts(params: {
   guestName: string;
   guestPhone: string;
@@ -304,6 +446,8 @@ export function findServerGroupConflicts(params: {
   confirmDistinctGuests: boolean;
   group: InvitationGroup | null | undefined;
   existingGroupRsvps: PrivateRsvp[];
+  allRsvps?: PrivateRsvp[];
+  allGroups?: InvitationGroup[];
 }): ServerGroupConflict | null {
   const {
     guestName,
@@ -317,106 +461,94 @@ export function findServerGroupConflicts(params: {
     confirmDistinctGuests,
     group,
     existingGroupRsvps,
+    allRsvps = existingGroupRsvps,
+    allGroups = group ? [group] : [],
   } = params;
 
-  if (!attending || alreadyRegisteredByFamily || !group) {
+  if (!attending || alreadyRegisteredByFamily) {
     return null;
   }
 
   const seatBearingRsvps = existingGroupRsvps.filter(isSeatBearingAttendance);
   const requestedSeats = Math.max(0, adultsCount) + Math.max(0, childrenCount);
 
-  // 0. Grupos libres: sin límite global, pero con tope estricto por registro (máx. 2 por defecto)
-  if (group.isOpenGroup) {
-    const maxPerRsvp = Math.max(1, group.maxSeatsPerRsvp ?? 2);
-    if (requestedSeats > maxPerRsvp) {
-      return {
-        code: 'OPEN_GROUP_LIMIT_EXCEEDED',
-        message: `En este enlace puedes confirmar máximo ${maxPerRsvp} ${maxPerRsvp === 1 ? 'persona' : 'personas'} por registro.`,
-        details: {
-          maxSeatsPerRsvp: maxPerRsvp,
-          requestedSeats,
-        },
-      };
-    }
-
-    if (confirmDistinctGuests) {
-      return null;
-    }
-
-    const normalizedPhone = normalizePhoneDigits(guestPhone);
-    if (normalizedPhone.length >= 7) {
-      const samePhoneRsvp = seatBearingRsvps.find(
-        (r) => normalizePhoneDigits(r.guestPhone) === normalizedPhone,
-      );
-      if (samePhoneRsvp) {
-        const firstName = group.showGroupAttendees
-          ? samePhoneRsvp.guestName.trim().split(/\s+/)[0] || 'otro invitado'
-          : null;
+  if (group) {
+    // 0. Grupos libres: sin límite global, pero con tope estricto por registro (máx. 2 por defecto)
+    if (group.isOpenGroup) {
+      const maxPerRsvp = Math.max(1, group.maxSeatsPerRsvp ?? 2);
+      if (requestedSeats > maxPerRsvp) {
         return {
-          code: 'DUPLICATE_PHONE',
-          message: firstName
-            ? `Ese número de WhatsApp ya registró asistencia en este grupo (${firstName}). Si deseas actualizar algo o ya te anotaron, selecciona "Ya me anotó un familiar / acompañante".`
-            : 'Ese número de WhatsApp ya registró asistencia anteriormente en este enlace.',
-          details: firstName ? { matchedByFirstName: firstName } : {},
-        };
-      }
-    }
-
-    if (!group.showGroupAttendees) {
-      return null;
-    }
-  } else {
-    // 1. Integrantes nominales repetidos (Capa C)
-    if (group.members && group.members.length > 0 && selectedMemberIds.length > 0) {
-      const memberMap = new Map(group.members.map((m) => [m.id, m]));
-      const alreadyTakenNames: string[] = [];
-      let takenByFirstName: string | null = null;
-
-      for (const memberId of selectedMemberIds) {
-        const existingRsvp = seatBearingRsvps.find((r) =>
-          (r.confirmedMemberIds ?? []).includes(memberId),
-        );
-        if (existingRsvp) {
-          const member = memberMap.get(memberId);
-          if (member) {
-            alreadyTakenNames.push(member.name);
-          }
-          if (!takenByFirstName) {
-            takenByFirstName = existingRsvp.guestName.trim().split(/\s+/)[0] || 'un familiar';
-          }
-        }
-      }
-
-      if (alreadyTakenNames.length > 0) {
-        const namesLabel = alreadyTakenNames.join(', ');
-        return {
-          code: 'MEMBERS_ALREADY_CONFIRMED',
-          message: `${namesLabel} ya ${alreadyTakenNames.length === 1 ? 'fue confirmado/a' : 'fueron confirmados'} por ${takenByFirstName}. Elige "Ya me anotó un familiar" para no duplicar cupos.`,
+          code: 'OPEN_GROUP_LIMIT_EXCEEDED',
+          message: `En este enlace puedes confirmar máximo ${maxPerRsvp} ${maxPerRsvp === 1 ? 'persona' : 'personas'} por registro.`,
           details: {
-            matchedNames: alreadyTakenNames,
-            matchedByFirstName: takenByFirstName ?? 'un familiar',
+            maxSeatsPerRsvp: maxPerRsvp,
+            requestedSeats,
           },
         };
       }
-    }
+    } else {
+      // 1. Integrantes nominales repetidos (Capa C)
+      if (group.members && group.members.length > 0 && selectedMemberIds.length > 0) {
+        const memberMap = new Map(group.members.map((m) => [m.id, m]));
+        const alreadyTakenNames: string[] = [];
+        let takenByFirstName: string | null = null;
 
-    // 2. Blindaje de cupos del grupo (Capa A)
-    const reservedSeats = getEffectiveGroupSeats(group);
-    const confirmedSeatsCount = seatBearingRsvps.reduce(
-      (sum, r) => sum + r.adultsCount + r.childrenCount,
-      0,
-    );
-    const remainingSeats = Math.max(0, reservedSeats - confirmedSeatsCount);
+        for (const memberId of selectedMemberIds) {
+          const existingRsvp = seatBearingRsvps.find((r) =>
+            (r.confirmedMemberIds ?? []).includes(memberId),
+          );
+          if (existingRsvp) {
+            const member = memberMap.get(memberId);
+            if (member) {
+              alreadyTakenNames.push(member.name);
+            }
+            if (!takenByFirstName) {
+              takenByFirstName = existingRsvp.guestName.trim().split(/\s+/)[0] || 'un familiar';
+            }
+          }
+        }
 
-    if (requestedSeats > remainingSeats) {
-      const lastByFirstName =
-        seatBearingRsvps[0]?.guestName.trim().split(/\s+/)[0] || 'un familiar';
+        if (alreadyTakenNames.length > 0) {
+          const namesLabel = alreadyTakenNames.join(', ');
+          return {
+            code: 'MEMBERS_ALREADY_CONFIRMED',
+            message: `${namesLabel} ya ${alreadyTakenNames.length === 1 ? 'fue confirmado/a' : 'fueron confirmados'} por ${takenByFirstName}. Elige "Ya me anotó un familiar" para no duplicar cupos.`,
+            details: {
+              matchedNames: alreadyTakenNames,
+              matchedByFirstName: takenByFirstName ?? 'un familiar',
+            },
+          };
+        }
+      }
 
-      if (remainingSeats === 0) {
+      // 2. Blindaje de cupos del grupo (Capa A)
+      const reservedSeats = getEffectiveGroupSeats(group);
+      const confirmedSeatsCount = seatBearingRsvps.reduce(
+        (sum, r) => sum + r.adultsCount + r.childrenCount,
+        0,
+      );
+      const remainingSeats = Math.max(0, reservedSeats - confirmedSeatsCount);
+
+      if (requestedSeats > remainingSeats) {
+        const lastByFirstName =
+          seatBearingRsvps[0]?.guestName.trim().split(/\s+/)[0] || 'un familiar';
+
+        if (remainingSeats === 0) {
+          return {
+            code: 'GROUP_FULL',
+            message: `Los ${reservedSeats} cupos de ${group.groupName} ya fueron confirmados (por ${lastByFirstName}). Selecciona "Ya me anotó un familiar" para enviar tu regalo o mensaje sin duplicar cupos.`,
+            details: {
+              confirmedSeatsCount,
+              reservedSeats,
+              remainingSeats,
+              matchedByFirstName: lastByFirstName,
+            },
+          };
+        }
+
         return {
-          code: 'GROUP_FULL',
-          message: `Los ${reservedSeats} cupos de ${group.groupName} ya fueron confirmados (por ${lastByFirstName}). Selecciona "Ya me anotó un familiar" para enviar tu regalo o mensaje sin duplicar cupos.`,
+          code: 'GROUP_SEATS_EXCEEDED',
+          message: `En ${group.groupName} solo ${remainingSeats === 1 ? 'queda 1 cupo disponible' : `quedan ${remainingSeats} cupos disponibles`} de ${reservedSeats}. Ajusta tus cupos o elige "Ya me anotó un familiar".`,
           details: {
             confirmedSeatsCount,
             reservedSeats,
@@ -425,40 +557,42 @@ export function findServerGroupConflicts(params: {
           },
         };
       }
+    }
+  }
 
+  if (confirmDistinctGuests) {
+    return null;
+  }
+
+  // 3. Teléfono duplicado (mismo grupo, miembro confirmado por teléfono, enlace general u otro grupo)
+  const phoneDup = findServerPhoneDuplicate({
+    guestPhone,
+    group,
+    allRsvps,
+    allGroups,
+  });
+  if (phoneDup.duplicatePhone) {
+    if (phoneDup.scope === 'same_group' && phoneDup.matchedByFirstName) {
+      const msg = group?.isOpenGroup
+        ? `Ese número de WhatsApp ya registró asistencia en este grupo (${phoneDup.matchedByFirstName}). Si deseas actualizar algo o ya te anotaron, selecciona "Ya me anotó un familiar / acompañante".`
+        : `Ese número de WhatsApp ya tiene cupos confirmados en este grupo (registro de ${phoneDup.matchedByFirstName}). Si ya te anotaron, cambia a "Ya me anotó un familiar" para no duplicar cupos.`;
       return {
-        code: 'GROUP_SEATS_EXCEEDED',
-        message: `En ${group.groupName} solo ${remainingSeats === 1 ? 'queda 1 cupo disponible' : `quedan ${remainingSeats} cupos disponibles`} de ${reservedSeats}. Ajusta tus cupos o elige "Ya me anotó un familiar".`,
-        details: {
-          confirmedSeatsCount,
-          reservedSeats,
-          remainingSeats,
-          matchedByFirstName: lastByFirstName,
-        },
+        code: 'DUPLICATE_PHONE',
+        message: msg,
+        details: { matchedByFirstName: phoneDup.matchedByFirstName },
       };
     }
 
-    if (confirmDistinctGuests) {
-      return null;
-    }
+    return {
+      code: 'DUPLICATE_PHONE',
+      message:
+        'Ese número de WhatsApp ya tiene una confirmación de asistencia registrada. Si ya te anotaron o deseas dejar solo un regalo o mensaje, selecciona "Ya me anotó un familiar / ya estoy registrado".',
+      details: {},
+    };
+  }
 
-    // 3. Teléfono duplicado dentro del mismo grupo (Capa B)
-    const normalizedPhone = normalizePhoneDigits(guestPhone);
-    if (normalizedPhone.length >= 7) {
-      const samePhoneRsvp = seatBearingRsvps.find(
-        (r) => normalizePhoneDigits(r.guestPhone) === normalizedPhone,
-      );
-      if (samePhoneRsvp) {
-        const firstName = samePhoneRsvp.guestName.trim().split(/\s+/)[0] || 'un familiar';
-        return {
-          code: 'DUPLICATE_PHONE',
-          message: `Ese número de WhatsApp ya tiene cupos confirmados en este grupo (registro de ${firstName}). Si ya te anotaron, cambia a "Ya me anotó un familiar" para no duplicar cupos.`,
-          details: {
-            matchedByFirstName: firstName,
-          },
-        };
-      }
-    }
+  if (!group || (group.isOpenGroup && !group.showGroupAttendees)) {
+    return null;
   }
 
   // 4. Cruce de nombres dentro del mismo grupo (Capa B)
@@ -578,6 +712,85 @@ export function detectAdminDuplicateWarnings(
     });
     for (const r of list) {
       addWarning(r.id, 'Teléfono repetido con otro registro con cupos');
+    }
+  }
+
+  // 2b. Teléfono de integrante nominal confirmado vs otro RSVP con cupos
+  const seenMemberPhonePairs = new Set<string>();
+  for (const group of groups) {
+    if (!group.members || group.members.length === 0) continue;
+    const slugLower = group.slug.trim().toLowerCase();
+    const groupSeatRsvps = seatBearing.filter(
+      (r) => r.groupSlug?.trim().toLowerCase() === slugLower,
+    );
+    if (groupSeatRsvps.length === 0) continue;
+
+    for (const member of group.members) {
+      if (!member.phone) continue;
+      const memberPhone = normalizePhoneDigits(member.phone);
+      if (memberPhone.length < 7) continue;
+
+      const confirmedBy = findRsvpConfirmingMember(member, groupSeatRsvps);
+      if (!confirmedBy) continue;
+      const confirmedByPhone = normalizePhoneDigits(confirmedBy.guestPhone);
+
+      for (const other of seatBearing) {
+        if (other.id === confirmedBy.id) continue;
+        const otherPhone = normalizePhoneDigits(other.guestPhone);
+        if (otherPhone !== memberPhone) continue;
+        // Si comparten el mismo guestPhone exacto, ya fue reportado por el chequeo 2
+        if (confirmedByPhone === otherPhone) continue;
+
+        const pairKey = [confirmedBy.id, other.id].sort().join(':');
+        if (seenMemberPhonePairs.has(pairKey)) continue;
+        seenMemberPhonePairs.add(pairKey);
+
+        const sameGroup =
+          (confirmedBy.groupSlug?.trim().toLowerCase() || '__general__') ===
+          (other.groupSlug?.trim().toLowerCase() || '__general__');
+
+        alerts.push({
+          id: `member-phone:${pairKey}`,
+          severity: 'high',
+          type: sameGroup ? 'duplicate_phone' : 'cross_link',
+          message: `El integrante "${member.name}" (${other.guestPhone}) ya fue confirmado por ${confirmedBy.guestName} y también registró cupos aparte como ${other.guestName}.`,
+          rsvpIds: [confirmedBy.id, other.id],
+          groupSlug: group.slug,
+        });
+        addWarning(confirmedBy.id, `Teléfono de "${member.name}" duplicado con ${other.guestName}`);
+        addWarning(other.id, `Teléfono ya confirmado en el grupo de ${confirmedBy.guestName}`);
+      }
+    }
+  }
+
+  // 2c. Mismo teléfono con estado contradictorio (asiste con cupos y "No asiste")
+  const nonAlreadyByPhone = new Map<string, PrivateRsvp[]>();
+  for (const rsvp of rsvps) {
+    if (rsvp.alreadyRegisteredByFamily) continue;
+    const phone = normalizePhoneDigits(rsvp.guestPhone);
+    if (phone.length < 7) continue;
+    const list = nonAlreadyByPhone.get(phone) ?? [];
+    list.push(rsvp);
+    nonAlreadyByPhone.set(phone, list);
+  }
+
+  for (const [phone, list] of nonAlreadyByPhone.entries()) {
+    const attendingList = list.filter(isSeatBearingAttendance);
+    const declinedList = list.filter((r) => !r.attending);
+    if (attendingList.length === 0 || declinedList.length === 0) continue;
+
+    const involved = [...attendingList, ...declinedList];
+    const names = involved.map((r) => r.guestName).join(' y ');
+    alerts.push({
+      id: `phone-status:${phone}`,
+      severity: 'medium',
+      type: 'duplicate_phone',
+      message: `Mismo teléfono (${involved[0].guestPhone}) con asistencia contradictoria (confirmó y también marcó "No asiste"): ${names}.`,
+      rsvpIds: involved.map((r) => r.id),
+      groupSlug: involved.find((r) => r.groupSlug)?.groupSlug ?? null,
+    });
+    for (const r of involved) {
+      addWarning(r.id, 'Teléfono con otro registro contradictorio (asiste / no asiste)');
     }
   }
 
@@ -868,13 +1081,20 @@ export function buildUnifiedAttendanceReport(
     );
     for (const m of grp.members ?? []) {
       if (m.inviteeId && trackedInviteeIds.has(m.inviteeId)) continue;
+      const memberDigits = m.phone ? normalizePhoneDigits(m.phone) : '';
       const alreadyInInvitees = invitees.some(
-        (inv) => inv.groupId === grp.id && namesLikelyMatch(inv.fullName, m.name),
+        (inv) =>
+          (memberDigits.length >= 7 &&
+            normalizePhoneDigits(inv.phoneNormalized || inv.phone) === memberDigits) ||
+          (inv.groupId === grp.id && namesLikelyMatch(inv.fullName, m.name)),
       );
       if (alreadyInInvitees) continue;
 
       const directRsvp =
         groupRsvps.find((r) => (r.confirmedMemberIds ?? []).includes(m.id)) ??
+        (memberDigits.length >= 7
+          ? groupRsvps.find((r) => normalizePhoneDigits(r.guestPhone) === memberDigits)
+          : undefined) ??
         groupRsvps.find((r) => {
           const people = [r.guestName, ...parseCompanionNamesList(r.companionsNotes)];
           return people.some((p) => namesLikelyMatch(p, m.name));
@@ -884,8 +1104,11 @@ export function buildUnifiedAttendanceReport(
       if (directRsvp) {
         matchedRsvpIds.add(directRsvp.id);
       }
-      const isSelf = directRsvp ? namesLikelyMatch(directRsvp.guestName, m.name) : false;
-      const memberDigits = m.phone ? normalizePhoneDigits(m.phone) : '';
+      const isSelf = directRsvp
+        ? (memberDigits.length >= 7 &&
+            normalizePhoneDigits(directRsvp.guestPhone) === memberDigits) ||
+          namesLikelyMatch(directRsvp.guestName, m.name)
+        : false;
 
       rosterRows.push({
         key: `mem:${grp.id}:${m.id}`,
@@ -953,11 +1176,15 @@ export function buildUnifiedAttendanceReport(
       ? groupBySlug.get(rsvp.groupSlug.trim().toLowerCase()) ?? null
       : null;
     const familySide: FamilySide = matchedInv?.familySide ?? 'unspecified';
+    const rsvpDigits = normalizePhoneDigits(rsvp.guestPhone);
     const isNewViaLink =
       !matchedInv &&
       !(grp?.members ?? []).some(
         (m) =>
           (rsvp.confirmedMemberIds ?? []).includes(m.id) ||
+          (rsvpDigits.length >= 7 &&
+            m.phone &&
+            normalizePhoneDigits(m.phone) === rsvpDigits) ||
           namesLikelyMatch(m.name, rsvp.guestName),
       );
     const groupName = grp?.groupName ?? (rsvp.groupSlug || null);

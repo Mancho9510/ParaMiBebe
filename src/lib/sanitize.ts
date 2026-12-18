@@ -3,6 +3,7 @@ import {
   getEffectiveGroupSeats,
   isSeatBearingAttendance,
   namesLikelyMatch,
+  normalizePhoneDigits,
   parseCompanionNamesList,
 } from './family-dedup';
 import type {
@@ -93,8 +94,16 @@ function buildPublicGroupGreeting(
         const directMatch = seatBearingRsvps.find((r) =>
           (r.confirmedMemberIds ?? []).includes(member.id),
         );
-        const legacyMatch =
+        const memberDigits = member.phone ? normalizePhoneDigits(member.phone) : '';
+        const phoneMatch =
           directMatch ??
+          (memberDigits.length >= 7
+            ? seatBearingRsvps.find(
+                (r) => normalizePhoneDigits(r.guestPhone) === memberDigits,
+              )
+            : undefined);
+        const legacyMatch =
+          phoneMatch ??
           seatBearingRsvps.find((r) => {
             if ((r.confirmedMemberIds ?? []).length > 0) return false;
             const people = [r.guestName, ...parseCompanionNamesList(r.companionsNotes)];

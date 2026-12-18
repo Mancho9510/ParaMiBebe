@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { POST as checkDuplicatePost } from '@/app/api/public/rsvp/check-duplicate/route';
 import { POST as rsvpPost } from '@/app/api/public/rsvp/route';
 import {
   createGroup,
@@ -40,6 +41,9 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
     expect(namesLikelyMatch('María José', 'María Fernanda')).toBe(false);
     expect(namesLikelyMatch('Carlos Andrés Reyes', 'Carlos Reyes')).toBe(true);
     expect(normalizePhoneDigits('+57 310 555 1234')).toBe('3105551234');
+    expect(normalizePhoneDigits('0057 310 555 1234')).toBe('3105551234');
+    expect(normalizePhoneDigits('+57+57 310 555 1234')).toBe('3105551234');
+    expect(normalizePhoneDigits('(+57) 310-555-1234')).toBe('3105551234');
     expect(normalizePhoneDigits('3105551234')).toBe('3105551234');
   });
 
@@ -369,7 +373,32 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
     );
     expect(r1.status).toBe(201);
 
-    // Registro 2 por enlace general (/) con mismo teléfono y regalo + dedicatoria
+    // Registro 2 por enlace general (/) con mismo teléfono sin confirmar personas distintas -> 409 sin filtrar "Pedro"
+    const r2Blocked = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.4.0.2' },
+        body: JSON.stringify({
+          guestName: 'Luisa Admin',
+          guestPhone: '3152223344',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          giftMode: 'communal',
+          selectedGiftId: '11111111-1111-4111-8111-111111111101',
+          contributionAmount: 100000,
+          deliveryMethod: 'nequi_llave',
+          dedicationMessage: 'Bendiciones para el bebé',
+        }),
+      }),
+    );
+    expect(r2Blocked.status).toBe(409);
+    const r2BlockedText = await r2Blocked.text();
+    const r2BlockedJson = JSON.parse(r2BlockedText) as { code?: string };
+    expect(r2BlockedJson.code).toBe('DUPLICATE_PHONE');
+    expect(r2BlockedText).not.toContain('Pedro');
+
+    // Reintentar con confirmDistinctGuests: true para probar el flujo de detección y corrección en Admin (Capa D)
     const r2 = await rsvpPost(
       new NextRequest('http://localhost:3000/api/public/rsvp', {
         method: 'POST',
@@ -380,6 +409,7 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
           attending: true,
           adultsCount: 2,
           childrenCount: 0,
+          confirmDistinctGuests: true,
           giftMode: 'communal',
           selectedGiftId: '11111111-1111-4111-8111-111111111101',
           contributionAmount: 100000,
@@ -446,5 +476,350 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
       { ...updatedR2, attending: true, alreadyRegisteredByFamily: true, adultsCount: 0, childrenCount: 0 },
     ];
     expect(countConfirmedFamilies(sampleRsvps)).toBe(0);
+  });
+
+  it('enlace general (/): bloquea teléfono repetido con distinto nombre sin filtrar PII y permite 0 cupos o confirmDistinctGuests', async () => {
+    const first = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.5.0.1' },
+        body: JSON.stringify({
+          guestName: 'Mariana Secreta',
+          guestPhone: '3191112233',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(first.status).toBe(201);
+
+    const dup = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.5.0.2' },
+        body: JSON.stringify({
+          guestName: 'Otra Persona',
+          guestPhone: '+57 319 111 2233',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(dup.status).toBe(409);
+    const dupText = await dup.text();
+    const dupJson = JSON.parse(dupText) as { code?: string };
+    expect(dupJson.code).toBe('DUPLICATE_PHONE');
+    expect(dupText).not.toContain('Mariana');
+    expect(dupText).not.toContain('3191112233');
+
+    // Con alreadyRegisteredByFamily: true pasa sin sumar cupos
+    const safeZero = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.5.0.3' },
+        body: JSON.stringify({
+          guestName: 'Pareja Mariana',
+          guestPhone: '0057 319 111 2233',
+          attending: true,
+          alreadyRegisteredByFamily: true,
+          adultsCount: 0,
+          childrenCount: 0,
+          giftMode: 'none',
+          dedicationMessage: 'Dejando mensaje sin duplicar',
+        }),
+      }),
+    );
+    expect(safeZero.status).toBe(201);
+
+    // Con confirmDistinctGuests: true también pasa
+    const distinct = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.5.0.4' },
+        body: JSON.stringify({
+          guestName: 'Familiar Distinto',
+          guestPhone: '+57+57 319 111 2233',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          confirmDistinctGuests: true,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(distinct.status).toBe(201);
+  });
+
+  it('POST /api/public/rsvp/check-duplicate respeta privacidad, detecta cruces entre enlaces y miembros por teléfono', async () => {
+    await createGroup(
+      groupInputSchema.parse({
+        slug: 'grupo-visible-tel',
+        groupName: 'Familia Visible',
+        customMessage: 'Bienvenidos',
+        reservedSeats: 4,
+        showGroupAttendees: true,
+        members: [
+          { name: 'Carlos Titular', role: 'adult', phone: '3161001001' },
+          { name: 'Sofía Esposa', role: 'adult', phone: '3161001002' },
+        ],
+      }),
+    );
+    await createGroup(
+      groupInputSchema.parse({
+        slug: 'grupo-privado-tel',
+        groupName: 'Familia Privada',
+        customMessage: 'Bienvenidos',
+        reservedSeats: 4,
+        showGroupAttendees: false,
+      }),
+    );
+
+    const visibleGroup = (await getAdminDashboard()).groups.find(
+      (g) => g.slug === 'grupo-visible-tel',
+    )!;
+    const [carlosMember, sofiaMember] = visibleGroup.members!;
+
+    // Carlos confirma a ambos integrantes en grupo-visible-tel
+    const rVisible = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.6.0.1' },
+        body: JSON.stringify({
+          guestName: 'Carlos Titular',
+          guestPhone: '3161001001',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          groupSlug: 'grupo-visible-tel',
+          selectedMemberIds: [carlosMember.id, sofiaMember.id],
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(rVisible.status).toBe(201);
+
+    // Registro en grupo privado
+    const rPrivate = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.6.0.2' },
+        body: JSON.stringify({
+          guestName: 'Elena Privada',
+          guestPhone: '3162002002',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          groupSlug: 'grupo-privado-tel',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(rPrivate.status).toBe(201);
+
+    // 1. Teléfono desconocido -> false
+    const unknownRes = await checkDuplicatePost(
+      new NextRequest('http://localhost:3000/api/public/rsvp/check-duplicate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.6.1.1' },
+        body: JSON.stringify({ guestPhone: '3169999999', groupSlug: 'grupo-visible-tel' }),
+      }),
+    );
+    expect(unknownRes.status).toBe(200);
+    expect(await unknownRes.json()).toEqual({
+      duplicatePhone: false,
+      scope: null,
+      matchedByFirstName: null,
+      matchedMemberId: null,
+    });
+
+    // 2. Grupo visible -> true con matchedByFirstName: 'Carlos'
+    const visibleRes = await checkDuplicatePost(
+      new NextRequest('http://localhost:3000/api/public/rsvp/check-duplicate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.6.1.2' },
+        body: JSON.stringify({ guestPhone: '+57 316 100 1001', groupSlug: 'grupo-visible-tel' }),
+      }),
+    );
+    expect(visibleRes.status).toBe(200);
+    expect(await visibleRes.json()).toEqual({
+      duplicatePhone: true,
+      scope: 'same_group',
+      matchedByFirstName: 'Carlos',
+      matchedMemberId: carlosMember.id,
+    });
+
+    // 3. Grupo privado -> true SIN filtrar nombre ni teléfono
+    const privRes = await checkDuplicatePost(
+      new NextRequest('http://localhost:3000/api/public/rsvp/check-duplicate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.6.1.3' },
+        body: JSON.stringify({ guestPhone: '3162002002', groupSlug: 'grupo-privado-tel' }),
+      }),
+    );
+    expect(privRes.status).toBe(200);
+    const privText = await privRes.text();
+    expect(privText).not.toContain('Elena');
+    expect(privText).not.toContain('3162002002');
+    expect(JSON.parse(privText)).toEqual({
+      duplicatePhone: true,
+      scope: 'same_group',
+      matchedByFirstName: null,
+      matchedMemberId: null,
+    });
+
+    // 4. Cruce desde otro enlace (/) -> true scope 'other_link' sin filtrar nombre
+    const crossRes = await checkDuplicatePost(
+      new NextRequest('http://localhost:3000/api/public/rsvp/check-duplicate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.6.1.4' },
+        body: JSON.stringify({ guestPhone: '3161001001', groupSlug: null }),
+      }),
+    );
+    expect(crossRes.status).toBe(200);
+    const crossText = await crossRes.text();
+    expect(crossText).not.toContain('Carlos');
+    expect(JSON.parse(crossText)).toEqual({
+      duplicatePhone: true,
+      scope: 'other_link',
+      matchedByFirstName: null,
+      matchedMemberId: null,
+    });
+
+    // 5. Teléfono de integrante nominal ya confirmado por Carlos (Sofía: 3161001002)
+    const memberRes = await checkDuplicatePost(
+      new NextRequest('http://localhost:3000/api/public/rsvp/check-duplicate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.6.1.5' },
+        body: JSON.stringify({ guestPhone: '3161001002', groupSlug: 'grupo-visible-tel' }),
+      }),
+    );
+    expect(memberRes.status).toBe(200);
+    expect(await memberRes.json()).toEqual({
+      duplicatePhone: true,
+      scope: 'same_group',
+      matchedByFirstName: 'Carlos',
+      matchedMemberId: sofiaMember.id,
+    });
+  });
+
+  it('detectAdminDuplicateWarnings detecta miembro confirmado vs RSVP aparte por teléfono y estado contradictorio, y sanitizeBootstrap marca miembro por teléfono sin filtrar PII', async () => {
+    const grp = await createGroup(
+      groupInputSchema.parse({
+        slug: 'grupo-miembro-tel',
+        groupName: 'Familia Teléfono',
+        customMessage: 'Bienvenidos',
+        reservedSeats: 4,
+        showGroupAttendees: true,
+        members: [
+          { name: 'Fernando Padre', role: 'adult', phone: '3171001001' },
+          { name: 'Valeria Hija', role: 'adult', phone: '3171001002' },
+        ],
+      }),
+    );
+    const [fernandoMember, valeriaMember] = grp.members!;
+
+    // Registro con apodo ("Nando") pero mismo teléfono de Fernando (sin selectedMemberIds)
+    const r1 = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.7.0.1' },
+        body: JSON.stringify({
+          guestName: 'Nando Apodo',
+          guestPhone: '3171001001',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          groupSlug: 'grupo-miembro-tel',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(r1.status).toBe(201);
+
+    // sanitizeBootstrap marca a Fernando como confirmado por teléfono sin exponer teléfonos
+    const bootstrap = await getBootstrapData('grupo-miembro-tel');
+    const serialized = JSON.stringify(bootstrap);
+    expect(serialized).not.toContain('3171001001');
+    expect(serialized).not.toContain('3171001002');
+    expect(
+      bootstrap.group?.members.find((m) => m.id === fernandoMember.id)?.confirmedByFirstName,
+    ).toBe('Nando');
+
+    // Ahora Fernando (apodo) confirma a Valeria explícitamente y además Valeria registra cupos aparte con otro apodo
+    const dashboardBefore = await getAdminDashboard();
+    const r1Record = dashboardBefore.rsvps[0];
+    await updateRsvpAdmin(r1Record.id, {
+      confirmedMemberIds: [fernandoMember.id, valeriaMember.id],
+      adultsCount: 2,
+    });
+
+    // Registro aparte de Valeria usando su teléfono (3171001002) y confirmDistinctGuests: true
+    const r2 = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.7.0.2' },
+        body: JSON.stringify({
+          guestName: 'Vale Apodo',
+          guestPhone: '+573171001002',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          confirmDistinctGuests: true,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(r2.status).toBe(201);
+    const r2Json = (await r2.json()) as { rsvpId: string };
+
+    // Registro contradictorio: mismo teléfono de Fernando marcando "No asiste"
+    const rDeclined = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.7.0.3' },
+        body: JSON.stringify({
+          guestName: 'Nando Cambio',
+          guestPhone: '3171001001',
+          attending: false,
+          adultsCount: 0,
+          childrenCount: 0,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(rDeclined.status).toBe(201);
+    const rDeclinedJson = (await rDeclined.json()) as { rsvpId: string };
+
+    // Registro con alreadyRegisteredByFamily: true NO debe disparar alerta
+    const rAlready = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.7.0.4' },
+        body: JSON.stringify({
+          guestName: 'Nando Regalo',
+          guestPhone: '3171001001',
+          attending: true,
+          alreadyRegisteredByFamily: true,
+          adultsCount: 0,
+          childrenCount: 0,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(rAlready.status).toBe(201);
+    const rAlreadyJson = (await rAlready.json()) as { rsvpId: string };
+
+    const dashboard = await getAdminDashboard();
+    const report = detectAdminDuplicateWarnings(dashboard.rsvps, dashboard.groups);
+
+    expect(report.alerts.some((a) => a.id.startsWith('member-phone:'))).toBe(true);
+    expect(report.rsvpWarnings[r2Json.rsvpId]?.length).toBeGreaterThanOrEqual(1);
+    expect(report.alerts.some((a) => a.id === 'phone-status:3171001001')).toBe(true);
+    expect(report.rsvpWarnings[rDeclinedJson.rsvpId]?.length).toBeGreaterThanOrEqual(1);
+    expect(report.rsvpWarnings[rAlreadyJson.rsvpId]).toBeUndefined();
   });
 });

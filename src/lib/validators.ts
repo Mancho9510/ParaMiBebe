@@ -164,6 +164,21 @@ export const rsvpSubmissionSchema = z
     }
   });
 
+export const rsvpDuplicateCheckSchema = z.object({
+  guestPhone: z
+    .string()
+    .transform(normalizePhone)
+    .refine((v) => /^\+?\d{7,15}$/.test(v), {
+      message: 'Ingresa un número de WhatsApp o teléfono válido (7 a 15 dígitos).',
+    }),
+  groupSlug: z
+    .string()
+    .max(80)
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v.trim().toLowerCase() : null)),
+});
+
 export const giftInputSchema = z.object({
   title: z.string().transform(cleanText).refine((v) => v.length >= 2 && v.length <= 120),
   description: z.string().transform(cleanText).refine((v) => v.length >= 4 && v.length <= 400),
@@ -458,6 +473,7 @@ export const adminLoginSchema = z.object({
 });
 
 export type RsvpSubmissionInput = z.infer<typeof rsvpSubmissionSchema>;
+export type RsvpDuplicateCheckInput = z.infer<typeof rsvpDuplicateCheckSchema>;
 export type GiftInput = z.infer<typeof giftInputSchema>;
 export type GiftPatchInput = z.infer<typeof giftPatchSchema>;
 export type SettingsPatchInput = z.infer<typeof settingsPatchSchema>;

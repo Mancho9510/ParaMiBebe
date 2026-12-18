@@ -28,6 +28,7 @@ import {
   findClientNameOverlaps,
   namesLikelyMatch,
   normalizePersonName,
+  normalizePhoneDigits,
 } from '@/lib/family-dedup';
 import { buildWhatsappUrl, formatCop } from '@/lib/format';
 import { getShortBabyName, getThemeAsset, resolveThemedImageUrl } from '@/lib/theme-assets';
@@ -106,6 +107,12 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
   );
   const [draftRestored, setDraftRestored] = useState(false);
+  const [phoneDuplicate, setPhoneDuplicate] = useState<{
+    scope: 'same_group' | 'other_link';
+    matchedByFirstName: string | null;
+  } | null>(null);
+  const [phoneMatchedMemberId, setPhoneMatchedMemberId] = useState<string | null>(null);
+  const [checkingPhoneDuplicate, setCheckingPhoneDuplicate] = useState(false);
 
   const draftStorageKey = `gabriel_rsvp_draft_v1:${group?.slug || 'general'}`;
 
@@ -284,6 +291,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     setPublicDisplayAlias('');
     setErrorMsg(null);
     setGroupConflict(null);
+    setPhoneDuplicate(null);
+    setPhoneMatchedMemberId(null);
+    setCheckingPhoneDuplicate(false);
     setDraftRestored(false);
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       setIdempotencyKey(crypto.randomUUID());
@@ -417,6 +427,64 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       showGroupAttendees &&
       !hasNominalMembers &&
       (nameOverlaps.matchedSelf || nameOverlaps.matchedCompanions.length > 0),
+  );
+
+  // Verificación en tiempo real por teléfono normalizado (sin filtrar PII entre enlaces)
+  useEffect(() => {
+    const digits = normalizePhoneDigits(guestPhone);
+    if (!attending || alreadyRegisteredByFamily || digits.length < 7 || submittedResult) {
+      setPhoneDuplicate(null);
+      setPhoneMatchedMemberId(null);
+      setCheckingPhoneDuplicate(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCheckingPhoneDuplicate(true);
+      try {
+        const res = await fetch('/api/public/rsvp/check-duplicate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            guestPhone: guestPhone.trim(),
+            groupSlug: group?.slug || null,
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          duplicatePhone?: boolean;
+          scope?: 'same_group' | 'other_link' | null;
+          matchedByFirstName?: string | null;
+          matchedMemberId?: string | null;
+        };
+        if (data.duplicatePhone && data.scope) {
+          setPhoneDuplicate({
+            scope: data.scope,
+            matchedByFirstName: data.matchedByFirstName ?? null,
+          });
+        } else {
+          setPhoneDuplicate(null);
+        }
+        setPhoneMatchedMemberId(data.matchedMemberId ?? null);
+      } catch {
+        // Ignorar errores de red o abort; el servidor valida nuevamente al enviar
+      } finally {
+        if (!controller.signal.aborted) {
+          setCheckingPhoneDuplicate(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [guestPhone, group?.slug, attending, alreadyRegisteredByFamily, submittedResult]);
+
+  const hasPhoneDuplicate = Boolean(
+    attending && !alreadyRegisteredByFamily && phoneDuplicate,
   );
 
   // Capa A: si el grupo ya completó todos sus cupos, preseleccionar "Ya me anotó un familiar"
@@ -595,6 +663,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         if (selectedMembersList.length === 0) {
           return 'Marca al menos un integrante pendiente de tu familia o elige "Ya me anotó un familiar".';
         }
+        if (hasPhoneDuplicate && !confirmDistinctGuests) {
+          return 'Ese número de WhatsApp ya tiene una confirmación registrada. Elige "Ya me anotó un familiar" o confirma que son personas distintas.';
+        }
       } else {
         if (adultsCount < 1) {
           return 'Indica al menos 1 adulto si asistirás al baby shower.';
@@ -604,8 +675,10 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             ? `En este enlace puedes confirmar máximo ${maxSeatsAllowed} persona(s) por registro.`
             : `Solo quedan ${maxSeatsAllowed} cupo(s) disponible(s) para ${group?.groupName}.`;
         }
-        if (hasNameOverlap && !confirmDistinctGuests) {
-          return 'Vemos nombres que ya fueron anotados en tu grupo. Elige "Ya me anotó un familiar" o confirma que son personas distintas.';
+        if ((hasNameOverlap || hasPhoneDuplicate) && !confirmDistinctGuests) {
+          return hasPhoneDuplicate && !hasNameOverlap
+            ? 'Ese número de WhatsApp ya tiene una confirmación registrada. Elige "Ya me anotó un familiar" o confirma que son personas distintas.'
+            : 'Vemos coincidencias con un registro existente (nombre o teléfono). Elige "Ya me anotó un familiar" o confirma que son personas distintas.';
         }
       }
     }
@@ -650,9 +723,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       selectedMemberIds.length === 0 &&
       group
     ) {
-      const selfMatch = group.members.find(
-        (m) => !m.confirmedByFirstName && namesLikelyMatch(guestName, m.name),
-      );
+      const selfMatch =
+        (phoneMatchedMemberId
+          ? group.members.find(
+              (m) => !m.confirmedByFirstName && m.id === phoneMatchedMemberId,
+            )
+          : undefined) ??
+        group.members.find(
+          (m) => !m.confirmedByFirstName && namesLikelyMatch(guestName, m.name),
+        );
       if (selfMatch) {
         setSelectedMemberIds([selfMatch.id]);
       }
@@ -970,31 +1049,54 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     );
   };
 
-  const renderNameOverlapAlert = (mode: 'step1' | 'step2') => {
-    if (!group || hasNominalMembers || !attending || alreadyRegisteredByFamily) return null;
-    const matches: string[] = [];
-    if (nameOverlaps.matchedSelf) {
-      matches.push(
-        `${guestName.trim()} (ya aparece en el registro de ${nameOverlaps.matchedSelf.entryFirstName})`,
-      );
-    }
-    if (mode === 'step2') {
-      for (const comp of nameOverlaps.matchedCompanions) {
-        matches.push(
-          `${comp.name} (ya aparece en el registro de ${comp.entryFirstName})`,
+  const renderDuplicateAlert = (mode: 'step1' | 'step2') => {
+    if (!attending || alreadyRegisteredByFamily) return null;
+
+    const nameMatches: string[] = [];
+    if (group && !hasNominalMembers) {
+      if (nameOverlaps.matchedSelf) {
+        nameMatches.push(
+          `${guestName.trim()} (ya aparece en el registro de ${nameOverlaps.matchedSelf.entryFirstName})`,
         );
       }
+      if (mode === 'step2') {
+        for (const comp of nameOverlaps.matchedCompanions) {
+          nameMatches.push(
+            `${comp.name} (ya aparece en el registro de ${comp.entryFirstName})`,
+          );
+        }
+      }
     }
-    if (matches.length === 0) return null;
+
+    const showPhoneMatch = Boolean(phoneDuplicate);
+    if (nameMatches.length === 0 && !showPhoneMatch) return null;
+
+    const phoneMessage = phoneDuplicate
+      ? phoneDuplicate.scope === 'same_group' && phoneDuplicate.matchedByFirstName
+        ? `El número de WhatsApp ingresado ya tiene una confirmación registrada en este grupo (por ${phoneDuplicate.matchedByFirstName}).`
+        : 'El número de WhatsApp ingresado ya tiene una confirmación de asistencia registrada.'
+      : null;
 
     return (
       <div className="p-4 rounded-2xl bg-amber-50/95 border border-amber-300 space-y-3 text-left">
         <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-950">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <p className="font-bold">¡Posible cruce detectado en tu familia!</p>
+            <p className="font-bold">
+              {showPhoneMatch && nameMatches.length === 0
+                ? '¡Este teléfono ya tiene una confirmación!'
+                : '¡Posible cruce detectado!'}
+            </p>
+            {phoneMessage && (
+              <p className="text-xs text-amber-900">{phoneMessage}</p>
+            )}
+            {nameMatches.length > 0 && (
+              <p className="text-xs text-amber-900">
+                Ya vemos anotado a: <strong>{nameMatches.join(' · ')}</strong>.
+              </p>
+            )}
             <p className="text-xs text-amber-900">
-              Ya vemos anotado a: <strong>{matches.join(' · ')}</strong>. ¿Ya estás incluido/a en esos cupos?
+              ¿Ya estás incluido/a en esos cupos?
             </p>
           </div>
         </div>
@@ -1005,6 +1107,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             onClick={() => {
               setAttending(true);
               setAlreadyRegisteredByFamily(true);
+              setSelectedMemberIds([]);
               setConfirmDistinctGuests(false);
               setErrorMsg(null);
             }}
@@ -1389,8 +1492,6 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               </div>
             </div>
 
-            {renderNameOverlapAlert('step1')}
-
             <div>
               <label
                 htmlFor="guestPhone"
@@ -1408,12 +1509,22 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   inputMode="tel"
                   required
                   value={guestPhone}
-                  onChange={(e) => setGuestPhone(e.target.value)}
+                  onChange={(e) => {
+                    setGuestPhone(e.target.value);
+                    setConfirmDistinctGuests(false);
+                  }}
                   placeholder="Ej: 310 555 1234"
                   className="cloud-input cloud-input-toy tabular-nums"
                 />
               </div>
+              {checkingPhoneDuplicate && (
+                <p className="text-[11px] text-[#6c8499] mt-1">
+                  Verificando si este número ya tiene una confirmación registrada…
+                </p>
+              )}
             </div>
+
+            {renderDuplicateAlert('step1')}
 
             <div className="p-3.5 rounded-2xl bg-[#f5faf7] border border-[#5e9e88]/25 flex items-start gap-2.5 text-xs text-[#3b6657]">
               <Lock className="w-4 h-4 text-[#5e9e88] shrink-0 mt-0.5" />
@@ -1439,7 +1550,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
             <div
               className={`grid grid-cols-1 gap-3 ${
-                group && !isOpenGroup && group.confirmedSeatsCount > 0
+                (group && !isOpenGroup && group.confirmedSeatsCount > 0) ||
+                hasPhoneDuplicate ||
+                alreadyRegisteredByFamily
                   ? 'sm:grid-cols-3'
                   : 'sm:grid-cols-2'
               }`}
@@ -1472,7 +1585,9 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 </p>
               </button>
 
-              {group && !isOpenGroup && group.confirmedSeatsCount > 0 && (
+              {((group && !isOpenGroup && group.confirmedSeatsCount > 0) ||
+                hasPhoneDuplicate ||
+                alreadyRegisteredByFamily) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1585,6 +1700,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                     })}
                   </div>
                 </div>
+
+                {renderDuplicateAlert('step2')}
 
                 <div>
                   <label
@@ -1763,7 +1880,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   </div>
                 )}
 
-                {renderNameOverlapAlert('step2')}
+                {renderDuplicateAlert('step2')}
 
                 <div>
                   <label
@@ -2378,7 +2495,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             <div className="flex items-start gap-2.5 text-sm text-amber-950">
               <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-bold">Tu familia acaba de registrar cupos en este enlace</p>
+                <p className="font-bold">
+                  {group
+                    ? 'Tu familia acaba de registrar cupos en este enlace'
+                    : 'Ya encontramos una confirmación con este número'}
+                </p>
                 <p className="text-xs sm:text-sm text-amber-900">{groupConflict.message}</p>
               </div>
             </div>

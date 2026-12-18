@@ -6,9 +6,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAdminPasswordConfig } from './auth';
 import {
   findServerGroupConflicts,
+  findServerPhoneDuplicate,
   namesLikelyMatch,
   normalizePersonName,
   normalizePhoneDigits,
+  type ServerPhoneDuplicateResult,
 } from './family-dedup';
 import { formatCop } from './format';
 import { sanitizeBootstrapForPublic } from './sanitize';
@@ -44,6 +46,7 @@ import {
   type InviteeBulkImportInput,
   type InviteeInput,
   type InviteePatchInput,
+  type RsvpDuplicateCheckInput,
   type RsvpSubmissionInput,
   type SettingsPatchInput,
 } from './validators';
@@ -1231,6 +1234,52 @@ function resolveGroupMemberAllocation(
   };
 }
 
+export async function checkRsvpPhoneDuplicate(
+  input: RsvpDuplicateCheckInput,
+): Promise<ServerPhoneDuplicateResult> {
+  const normalizedSlug = input.groupSlug?.trim().toLowerCase() || '';
+
+  if (!isSupabaseConfigured()) {
+    const state = await readLocalState();
+    const matchedGroup = normalizedSlug
+      ? state.groups.find((g) => g.slug.toLowerCase() === normalizedSlug)
+      : undefined;
+    return findServerPhoneDuplicate({
+      guestPhone: input.guestPhone,
+      group: matchedGroup,
+      allRsvps: state.rsvps,
+      allGroups: state.groups,
+    });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const [groupsRes, rsvpsRes] = await Promise.all([
+    supabase.from('invitation_groups').select('*'),
+    supabase
+      .from('rsvps')
+      .select('*')
+      .eq('attending', true)
+      .eq('already_registered_by_family', false)
+      .order('created_at', { ascending: false }),
+  ]);
+
+  if (groupsRes.error) throw new Error(groupsRes.error.message);
+  if (rsvpsRes.error) throw new Error(rsvpsRes.error.message);
+
+  const allGroups = (groupsRes.data || []).map(mapGroupFromDb);
+  const allRsvps = (rsvpsRes.data || []).map(mapRsvpFromDb);
+  const matchedGroup = normalizedSlug
+    ? allGroups.find((g) => g.slug.toLowerCase() === normalizedSlug)
+    : undefined;
+
+  return findServerPhoneDuplicate({
+    guestPhone: input.guestPhone,
+    group: matchedGroup,
+    allRsvps,
+    allGroups,
+  });
+}
+
 export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
   rsvpId: string;
   giftTitle: string | null;
@@ -1268,26 +1317,28 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
         effectiveMemberIds,
       } = resolveGroupMemberAllocation(matchedGroup, input);
 
-      if (matchedGroup) {
-        const existingGroupRsvps = state.rsvps.filter(
-          (r) => r.groupSlug?.trim().toLowerCase() === normalizedSlug,
-        );
-        const conflict = findServerGroupConflicts({
-          guestName: input.guestName,
-          guestPhone: input.guestPhone,
-          attending: effectiveAttending,
-          alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
-          adultsCount: effectiveAdults,
-          childrenCount: effectiveChildren,
-          companionsNotes: effectiveCompanionsNotes,
-          selectedMemberIds: effectiveMemberIds,
-          confirmDistinctGuests: Boolean(input.confirmDistinctGuests),
-          group: matchedGroup,
-          existingGroupRsvps,
-        });
-        if (conflict) {
-          throw new ApiError(conflict.message, 409, conflict.code, conflict.details);
-        }
+      const existingGroupRsvps = matchedGroup
+        ? state.rsvps.filter(
+            (r) => r.groupSlug?.trim().toLowerCase() === normalizedSlug,
+          )
+        : [];
+      const conflict = findServerGroupConflicts({
+        guestName: input.guestName,
+        guestPhone: input.guestPhone,
+        attending: effectiveAttending,
+        alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
+        adultsCount: effectiveAdults,
+        childrenCount: effectiveChildren,
+        companionsNotes: effectiveCompanionsNotes,
+        selectedMemberIds: effectiveMemberIds,
+        confirmDistinctGuests: Boolean(input.confirmDistinctGuests),
+        group: matchedGroup,
+        existingGroupRsvps,
+        allRsvps: state.rsvps,
+        allGroups: state.groups,
+      });
+      if (conflict) {
+        throw new ApiError(conflict.message, 409, conflict.code, conflict.details);
       }
 
       let giftTitle: string | null = null;
@@ -1422,31 +1473,27 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
 
   const supabase = getSupabaseAdmin();
   const normalizedSlug = input.groupSlug?.trim().toLowerCase() || '';
-  let matchedGroup: InvitationGroup | undefined;
-  let existingGroupRsvps: PrivateRsvp[] = [];
+  const [groupsRes, rsvpsRes] = await Promise.all([
+    supabase.from('invitation_groups').select('*'),
+    supabase
+      .from('rsvps')
+      .select('*')
+      .eq('attending', true)
+      .eq('already_registered_by_family', false)
+      .order('created_at', { ascending: false }),
+  ]);
 
-  if (normalizedSlug) {
-    const [groupRes, rsvpsRes] = await Promise.all([
-      supabase
-        .from('invitation_groups')
-        .select('*')
-        .ilike('slug', normalizedSlug)
-        .maybeSingle(),
-      supabase
-        .from('rsvps')
-        .select('*')
-        .ilike('group_slug', normalizedSlug)
-        .order('created_at', { ascending: false }),
-    ]);
+  if (groupsRes.error) throw new Error(groupsRes.error.message);
+  if (rsvpsRes.error) throw new Error(rsvpsRes.error.message);
 
-    if (groupRes.error) throw new Error(groupRes.error.message);
-    if (rsvpsRes.error) throw new Error(rsvpsRes.error.message);
-
-    if (groupRes.data) {
-      matchedGroup = mapGroupFromDb(groupRes.data);
-    }
-    existingGroupRsvps = (rsvpsRes.data || []).map(mapRsvpFromDb);
-  }
+  const allGroups = (groupsRes.data || []).map(mapGroupFromDb);
+  const allRsvps = (rsvpsRes.data || []).map(mapRsvpFromDb);
+  const matchedGroup = normalizedSlug
+    ? allGroups.find((g) => g.slug.toLowerCase() === normalizedSlug)
+    : undefined;
+  const existingGroupRsvps = matchedGroup
+    ? allRsvps.filter((r) => r.groupSlug?.trim().toLowerCase() === normalizedSlug)
+    : [];
 
   const {
     effectiveAttending,
@@ -1456,23 +1503,23 @@ export async function createRsvpWithGift(input: RsvpSubmissionInput): Promise<{
     effectiveMemberIds,
   } = resolveGroupMemberAllocation(matchedGroup, input);
 
-  if (matchedGroup) {
-    const conflict = findServerGroupConflicts({
-      guestName: input.guestName,
-      guestPhone: input.guestPhone,
-      attending: effectiveAttending,
-      alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
-      adultsCount: effectiveAdults,
-      childrenCount: effectiveChildren,
-      companionsNotes: effectiveCompanionsNotes,
-      selectedMemberIds: effectiveMemberIds,
-      confirmDistinctGuests: Boolean(input.confirmDistinctGuests),
-      group: matchedGroup,
-      existingGroupRsvps,
-    });
-    if (conflict) {
-      throw new ApiError(conflict.message, 409, conflict.code, conflict.details);
-    }
+  const conflict = findServerGroupConflicts({
+    guestName: input.guestName,
+    guestPhone: input.guestPhone,
+    attending: effectiveAttending,
+    alreadyRegisteredByFamily: Boolean(input.alreadyRegisteredByFamily),
+    adultsCount: effectiveAdults,
+    childrenCount: effectiveChildren,
+    companionsNotes: effectiveCompanionsNotes,
+    selectedMemberIds: effectiveMemberIds,
+    confirmDistinctGuests: Boolean(input.confirmDistinctGuests),
+    group: matchedGroup,
+    existingGroupRsvps,
+    allRsvps,
+    allGroups,
+  });
+  if (conflict) {
+    throw new ApiError(conflict.message, 409, conflict.code, conflict.details);
   }
 
   const rpcAllocationsPayload =

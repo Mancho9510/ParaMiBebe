@@ -1222,19 +1222,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </button>
                 </div>
 
-                {guestsSubView === 'rsvps' && duplicateReport.alerts.length > 0 && (
+                {duplicateReport.alerts.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setShowOnlyDuplicates((v) => !v)}
+                    onClick={() => {
+                      if (guestsSubView !== 'rsvps') {
+                        setGuestsSubView('rsvps');
+                        setShowOnlyDuplicates(true);
+                      } else {
+                        setShowOnlyDuplicates((v) => !v);
+                      }
+                    }}
                     className={`min-h-[34px] px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
-                      showOnlyDuplicates
+                      guestsSubView === 'rsvps' && showOnlyDuplicates
                         ? 'bg-amber-100 border-amber-400 text-amber-950'
                         : 'bg-amber-50 border-amber-200 text-amber-900'
                     }`}
                   >
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
                     <span>
-                      {showOnlyDuplicates
+                      {guestsSubView === 'rsvps' && showOnlyDuplicates
                         ? 'Mostrando posibles cruces · Ver todos'
                         : `${duplicateReport.alerts.length} alerta${
                             duplicateReport.alerts.length === 1 ? '' : 's'
@@ -1368,48 +1375,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      {attendanceReport.confirmedPeopleRows.map((person) => (
-                        <div
-                          key={person.key}
-                          className="p-3 rounded-2xl bg-white border border-sky-100 flex flex-wrap items-center justify-between gap-2"
-                        >
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className="font-bold text-sm text-[#23394d]">
-                              {person.name}
+                      {attendanceReport.confirmedPeopleRows.map((person) => {
+                        const rowWarnings =
+                          duplicateReport.rsvpWarnings[person.rsvpId] ?? [];
+                        return (
+                          <div
+                            key={person.key}
+                            className={`p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
+                              rowWarnings.length > 0
+                                ? 'bg-amber-50/35 border-amber-300'
+                                : 'bg-white border-sky-100'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="font-bold text-sm text-[#23394d]">
+                                {person.name}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                                {person.role === 'child' ? 'Niño/a' : 'Adulto'}
+                              </span>
+                              {person.isCompanion && (
+                                <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-semibold text-[#3d7fb4]">
+                                  Acompañante de {person.registeredByName.split(' ')[0]}
+                                </span>
+                              )}
+                              {person.groupName && (
+                                <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-800">
+                                  {person.groupName}
+                                </span>
+                              )}
+                              {person.familySide !== 'unspecified' && (
+                                <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
+                                  {person.familySide === 'dad'
+                                    ? 'Papá'
+                                    : person.familySide === 'mom'
+                                      ? 'Mamá'
+                                      : 'Ambos'}
+                                </span>
+                              )}
+                              {person.isNewViaLink && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-900">
+                                  Nuevo por enlace
+                                </span>
+                              )}
+                              {rowWarnings.length > 0 && (
+                                <span
+                                  title={rowWarnings.join(' · ')}
+                                  className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-bold text-amber-950"
+                                >
+                                  Posible duplicado
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs text-[#4e677d] tabular-nums">
+                              {person.phone}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
-                              {person.role === 'child' ? 'Niño/a' : 'Adulto'}
-                            </span>
-                            {person.isCompanion && (
-                              <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-semibold text-[#3d7fb4]">
-                                Acompañante de {person.registeredByName.split(' ')[0]}
-                              </span>
-                            )}
-                            {person.groupName && (
-                              <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-800">
-                                {person.groupName}
-                              </span>
-                            )}
-                            {person.familySide !== 'unspecified' && (
-                              <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
-                                {person.familySide === 'dad'
-                                  ? 'Papá'
-                                  : person.familySide === 'mom'
-                                    ? 'Mamá'
-                                    : 'Ambos'}
-                              </span>
-                            )}
-                            {person.isNewViaLink && (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-900">
-                                Nuevo por enlace
-                              </span>
-                            )}
                           </div>
-                          <span className="text-xs text-[#4e677d] tabular-nums">
-                            {person.phone}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )
                 ) : filteredRoster.length === 0 ? (
@@ -1451,10 +1474,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             )
                           : null;
 
+                      const itemWarnings = item.rsvp
+                        ? duplicateReport.rsvpWarnings[item.rsvp.id] ?? []
+                        : [];
+
                       return (
                         <div
                           key={item.key}
-                          className="p-3.5 rounded-2xl bg-white border border-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                          className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                            itemWarnings.length > 0
+                              ? 'bg-amber-50/35 border-amber-300'
+                              : 'bg-white border-sky-100'
+                          }`}
                         >
                           <div className="space-y-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
@@ -1517,6 +1548,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               {item.rsvpStatus === 'pending' && (
                                 <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
                                   ○ Pendiente por confirmar
+                                </span>
+                              )}
+                              {itemWarnings.length > 0 && (
+                                <span
+                                  title={itemWarnings.join(' · ')}
+                                  className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-bold text-amber-950"
+                                >
+                                  Posible duplicado
                                 </span>
                               )}
                             </div>
@@ -1662,6 +1701,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               !(matchedGroupForRsvp?.members ?? []).some(
                                 (m) =>
                                   (rsvp.confirmedMemberIds ?? []).includes(m.id) ||
+                                  (Boolean(m.phone) &&
+                                    normalizePhoneDigits(m.phone!).length >= 7 &&
+                                    normalizePhoneDigits(m.phone!) ===
+                                      normalizePhoneDigits(rsvp.guestPhone)) ||
                                   namesLikelyMatch(m.name, rsvp.guestName),
                               ) && (
                                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-300">

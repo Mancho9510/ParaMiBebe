@@ -141,17 +141,6 @@ export const BalloonNameHeading: React.FC<BalloonNameHeadingProps> = ({
                   times: [0, 0.46, 0.7, 0.86, 1],
                   ease: [0.22, 1, 0.36, 1],
                 }}
-                whileHover={
-                  prefersReducedMotion
-                    ? undefined
-                    : {
-                        y: tilt.yOffset - 7,
-                        scale: 1.09,
-                        rotate: 0,
-                        transition: { duration: 0.18 },
-                      }
-                }
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.93 }}
                 className={`relative inline-flex items-center justify-center shrink-0 -mx-[1.5px] sm:-mx-[2.5px] ${letterHeightClass}`}
                 style={{
                   aspectRatio: String(ratio),
@@ -161,28 +150,55 @@ export const BalloonNameHeading: React.FC<BalloonNameHeadingProps> = ({
                       : 'drop-shadow(0 4px 8px rgba(35, 57, 77, 0.16))',
                 }}
               >
-                {glyph.accent && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-[9px] sm:-top-[11px] left-1/2 -translate-x-1/2 font-storybook font-extrabold text-sm sm:text-base leading-none"
-                    style={{
-                      color: accentColor,
-                      textShadow: '0 1px 2px rgba(255,255,255,0.85)',
-                    }}
-                  >
-                    {glyph.accent === 'tilde'
-                      ? '~'
-                      : glyph.accent === 'umlaut'
-                        ? '¨'
-                        : '´'}
-                  </span>
-                )}
-                <img
-                  src={`/alphabets/${folder}/${glyph.key}.png`}
-                  alt=""
-                  draggable={false}
-                  className="w-full h-full object-contain select-none"
-                />
+                <motion.span
+                  initial={false}
+                  animate={{ y: 0, scale: 1, rotate: 0 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.6 }}
+                  whileHover={
+                    prefersReducedMotion
+                      ? undefined
+                      : {
+                          y: -9,
+                          scale: 1.1,
+                          rotate: -tilt.rotate,
+                          transition: {
+                            type: 'spring',
+                            stiffness: 560,
+                            damping: 20,
+                            mass: 0.5,
+                          },
+                        }
+                  }
+                  whileTap={
+                    prefersReducedMotion
+                      ? undefined
+                      : { y: 4, scale: 0.93, transition: { duration: 0.08 } }
+                  }
+                  className="relative w-full h-full inline-flex items-center justify-center"
+                >
+                  {glyph.accent && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-[9px] sm:-top-[11px] left-1/2 -translate-x-1/2 font-storybook font-extrabold text-sm sm:text-base leading-none"
+                      style={{
+                        color: accentColor,
+                        textShadow: '0 1px 2px rgba(255,255,255,0.85)',
+                      }}
+                    >
+                      {glyph.accent === 'tilde'
+                        ? '~'
+                        : glyph.accent === 'umlaut'
+                          ? '¨'
+                          : '´'}
+                    </span>
+                  )}
+                  <img
+                    src={`/alphabets/${folder}/${glyph.key}.png`}
+                    alt=""
+                    draggable={false}
+                    className="w-full h-full object-contain select-none"
+                  />
+                </motion.span>
               </motion.span>
             );
           })}

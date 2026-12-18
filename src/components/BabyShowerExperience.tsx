@@ -161,13 +161,7 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
   };
 
   return (
-    <main
-      className={`relative flex flex-col ${
-        phase === 'intro'
-          ? 'min-h-[100dvh] md:h-[100dvh] md:overflow-hidden'
-          : 'min-h-[100dvh]'
-      }`}
-    >
+    <main className="relative flex flex-col min-h-[100dvh]">
       <StarryNightBackdrop visible={colorMode === 'dark'} themeVariant={themeVariant} />
       <WatercolorCloudsBackdrop themeVariant={themeVariant} colorMode={colorMode} />
       <StardustTrail themeVariant={themeVariant} />
@@ -229,7 +223,7 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
         colorMode={colorMode}
       />
 
-      <div className={`flex-1 flex flex-col ${phase === 'intro' ? 'min-h-0' : ''}`}>
+      <div className="flex-1 flex flex-col">
         {phase === 'intro' && (
           <StorybookIntro
             settings={data.settings}
@@ -292,10 +286,10 @@ export const BabyShowerExperience: React.FC<BabyShowerExperienceProps> = ({
         </div>
       </div>
 
-      {/* Pie compacto en intro para mantener 0 scroll en PC */}
+      {/* Pie siempre ubicado debajo del contenido sin tapar botones */}
       <footer
-        className={`px-4 text-center text-xs text-[#6c8499] flex flex-wrap items-center justify-center gap-3 shrink-0 ${
-          phase === 'intro' ? 'py-3 md:py-2.5' : 'py-6'
+        className={`relative z-10 mt-auto px-4 text-center text-xs text-[#6c8499] flex flex-wrap items-center justify-center gap-3 shrink-0 ${
+          phase === 'intro' ? 'py-4' : 'py-6'
         }`}
       >
         <span>

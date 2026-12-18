@@ -113,36 +113,83 @@ const BEAT_SEC = 0.65; // ~92 BPM sereno de canción de cuna
 
 export const LullabyPlayer: React.FC<{ inline?: boolean }> = ({ inline = false }) => {
   const [isPlaying, setIsPlaying] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const filterRef = useRef<BiquadFilterNode | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
   const schedulerRef = useRef<number | null>(null);
   const noteIdxRef = useRef(0);
   const nextNoteTimeRef = useRef(0);
   const activeRef = useRef(false);
+  const userMutedRef = useRef(false);
+  const pausedByBackgroundRef = useRef(false);
 
-  const stopAudio = () => {
-    activeRef.current = false;
+  const clearScheduler = () => {
     if (schedulerRef.current !== null) {
       window.clearInterval(schedulerRef.current);
       schedulerRef.current = null;
     }
-    if (ctxRef.current && ctxRef.current.state === 'running') {
-      ctxRef.current.suspend().catch(() => undefined);
+  };
+
+  const pauseAudio = (options?: { byBackground?: boolean; closeContext?: boolean }) => {
+    if (options?.byBackground && activeRef.current) {
+      pausedByBackgroundRef.current = true;
     }
+    activeRef.current = false;
+    clearScheduler();
+
+    const ctx = ctxRef.current;
+    const masterGain = masterGainRef.current;
+    if (ctx && ctx.state !== 'closed') {
+      if (masterGain) {
+        try {
+          const now = ctx.currentTime;
+          masterGain.gain.cancelScheduledValues(now);
+          masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+        } catch {
+          // Ignorar si el contexto ya está detenido
+        }
+      }
+      if (options?.closeContext) {
+        ctx.close().catch(() => undefined);
+        ctxRef.current = null;
+        filterRef.current = null;
+        masterGainRef.current = null;
+      } else if (ctx.state === 'running') {
+        ctx.suspend().catch(() => undefined);
+      }
+    }
+
     setIsPlaying(false);
   };
 
-  useEffect(() => {
-    return () => {
-      activeRef.current = false;
-      if (schedulerRef.current !== null) {
-        window.clearInterval(schedulerRef.current);
-      }
-      if (ctxRef.current) {
-        ctxRef.current.close().catch(() => undefined);
-      }
-    };
-  }, []);
+  const ensureAudioGraph = (): AudioContext | null => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+
+    if (!ctxRef.current || ctxRef.current.state === 'closed') {
+      const ctx = new AudioCtx();
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 2100;
+      filter.Q.value = 0.5;
+
+      const masterGain = ctx.createGain();
+      masterGain.gain.value = 1;
+
+      filter.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      ctxRef.current = ctx;
+      filterRef.current = filter;
+      masterGainRef.current = masterGain;
+    }
+
+    return ctxRef.current;
+  };
 
   const triggerStep = (ctx: AudioContext, dest: AudioNode, step: LullabyStep, when: number) => {
     const stepDur = step.beats * BEAT_SEC;
@@ -209,42 +256,147 @@ export const LullabyPlayer: React.FC<{ inline?: boolean }> = ({ inline = false }
     }
   };
 
-  const togglePlay = async () => {
-    if (isPlaying) {
-      stopAudio();
-      return;
-    }
-
+  const startAudio = async (): Promise<boolean> => {
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!ctxRef.current) {
-        const ctx = new AudioCtx();
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.value = 2100;
-        filter.Q.value = 0.5;
-        filter.connect(ctx.destination);
-        ctxRef.current = ctx;
-        filterRef.current = filter;
+      const ctx = ensureAudioGraph();
+      if (!ctx) {
+        setIsPlaying(false);
+        return false;
       }
-      if (ctxRef.current.state === 'suspended') {
-        await ctxRef.current.resume();
+
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => undefined);
+      }
+
+      if (ctx.state !== 'running') {
+        setIsPlaying(false);
+        return false;
+      }
+
+      const masterGain = masterGainRef.current;
+      if (masterGain) {
+        const now = ctx.currentTime;
+        masterGain.gain.cancelScheduledValues(now);
+        masterGain.gain.setValueAtTime(0.0001, now);
+        masterGain.gain.exponentialRampToValueAtTime(1, now + 0.08);
       }
 
       activeRef.current = true;
-      nextNoteTimeRef.current = ctxRef.current.currentTime + 0.06;
+      pausedByBackgroundRef.current = false;
+      nextNoteTimeRef.current = ctx.currentTime + 0.05;
+      clearScheduler();
       setIsPlaying(true);
       pumpScheduler();
       schedulerRef.current = window.setInterval(pumpScheduler, 60);
+      return true;
     } catch {
       setIsPlaying(false);
+      return false;
     }
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    let unlockRemoved = false;
+
+    const removeUnlockListeners = () => {
+      if (unlockRemoved) return;
+      unlockRemoved = true;
+      window.removeEventListener('pointerdown', handleFirstGesture, true);
+      window.removeEventListener('touchstart', handleFirstGesture, true);
+      window.removeEventListener('keydown', handleFirstGesture, true);
+    };
+
+    const handleFirstGesture = (event: Event) => {
+      if (disposed || userMutedRef.current) {
+        removeUnlockListeners();
+        return;
+      }
+      if (buttonRef.current && event.target instanceof Node && buttonRef.current.contains(event.target)) {
+        return;
+      }
+      if (document.hidden || document.visibilityState !== 'visible') {
+        return;
+      }
+      void startAudio().then((started) => {
+        if (started) {
+          removeUnlockListeners();
+        }
+      });
+    };
+
+    // Intentar activar la música automáticamente al abrir la invitación
+    if (!document.hidden && document.visibilityState === 'visible') {
+      void startAudio().then((started) => {
+        if (disposed) return;
+        if (!started) {
+          window.addEventListener('pointerdown', handleFirstGesture, { capture: true, passive: true });
+          window.addEventListener('touchstart', handleFirstGesture, { capture: true, passive: true });
+          window.addEventListener('keydown', handleFirstGesture, { capture: true });
+        }
+      });
+    } else {
+      window.addEventListener('pointerdown', handleFirstGesture, { capture: true, passive: true });
+      window.addEventListener('touchstart', handleFirstGesture, { capture: true, passive: true });
+      window.addEventListener('keydown', handleFirstGesture, { capture: true });
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.hidden || document.visibilityState !== 'visible') {
+        pauseAudio({ byBackground: true });
+      } else if (pausedByBackgroundRef.current && !userMutedRef.current) {
+        void startAudio();
+      }
+    };
+
+    const handleBlur = () => {
+      pauseAudio({ byBackground: true });
+    };
+
+    const handleFocus = () => {
+      if (!document.hidden && pausedByBackgroundRef.current && !userMutedRef.current) {
+        void startAudio();
+      }
+    };
+
+    const handlePageHide = () => {
+      pauseAudio({ closeContext: true });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    return () => {
+      disposed = true;
+      removeUnlockListeners();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      pauseAudio({ closeContext: true });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const togglePlay = async () => {
+    if (isPlaying) {
+      userMutedRef.current = true;
+      pausedByBackgroundRef.current = false;
+      pauseAudio();
+      return;
+    }
+
+    userMutedRef.current = false;
+    await startAudio();
   };
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={togglePlay}
       aria-label={isPlaying ? 'Silenciar canción de cuna' : 'Escuchar canción de cuna suave'}

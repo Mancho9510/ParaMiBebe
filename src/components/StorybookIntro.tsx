@@ -70,7 +70,7 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
   }, [settings.eventDate]);
 
   return (
-    <section className="relative flex-1 min-h-0 flex flex-col items-center justify-center px-5 pt-16 pb-4 md:py-3 overflow-hidden">
+    <section className="relative flex-1 flex flex-col items-center justify-center px-5 pt-20 pb-8 md:pt-20 md:pb-8 overflow-x-clip">
       {/* Acto 1 (0.0s - 1.8s): Más tiempo de nubes al comienzo antes de abrirse */}
       <motion.img
         src={getThemeAsset('cloud-fluffy-1.png', themeVariant)}
@@ -287,7 +287,7 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           </button>
         </motion.div>
 
-        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+        <div className="mt-2.5 pb-1 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
             onClick={onSkipToForm}

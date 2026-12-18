@@ -22,6 +22,9 @@ export interface GroupMember {
   id: string;
   name: string;
   role: GroupMemberRole;
+  phone?: string | null;
+  familySide?: FamilySide;
+  inviteeId?: string | null;
 }
 
 export interface PublicGroupMemberStatus {

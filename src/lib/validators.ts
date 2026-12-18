@@ -236,6 +236,20 @@ export const groupMemberSchema = z.object({
       message: 'El nombre de cada integrante debe tener entre 2 y 60 caracteres.',
     }),
   role: z.enum(['adult', 'child']).default('adult'),
+  phone: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((v) => {
+      if (!v) return null;
+      const norm = normalizePhone(v);
+      return norm.length > 0 ? norm : null;
+    })
+    .refine((v) => v === null || /^\+?\d{7,15}$/.test(v), {
+      message: 'El teléfono del integrante debe tener entre 7 y 15 dígitos.',
+    }),
+  familySide: z.enum(['dad', 'mom', 'both', 'unspecified']).optional(),
+  inviteeId: z.string().uuid().nullable().optional(),
 });
 
 export const groupInputSchema = z.object({
@@ -254,6 +268,7 @@ export const groupInputSchema = z.object({
   showGroupAttendees: z.boolean().optional().default(false),
   showGroupGiftActivity: z.boolean().optional().default(false),
   members: z.array(groupMemberSchema).max(20).optional().default([]),
+  inviteeIds: z.array(z.string().uuid()).max(50).optional(),
 });
 
 export const groupPatchSchema = z.object({
@@ -273,6 +288,8 @@ export const groupPatchSchema = z.object({
   showGroupAttendees: z.boolean().optional(),
   showGroupGiftActivity: z.boolean().optional(),
   members: z.array(groupMemberSchema).max(20).optional(),
+  inviteeIds: z.array(z.string().uuid()).max(50).optional(),
+  deleteRemovedInviteeIds: z.array(z.string().uuid()).max(50).optional(),
 });
 
 export const adminRsvpPatchSchema = z.object({

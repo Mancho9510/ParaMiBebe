@@ -1,7 +1,10 @@
 import type {
   FamilyConflictCode,
+  FamilySide,
+  GroupMemberRole,
   InvitationGroup,
   InviteeRecord,
+  InviteStatus,
   PrivateRsvp,
   PublicGroupConfirmedEntry,
 } from './types';
@@ -647,5 +650,468 @@ export function detectAdminDuplicateWarnings(
     alerts,
     rsvpWarnings,
     overCapacityGroupSlugs,
+  };
+}
+
+export interface InviteeRsvpMatch {
+  status: 'confirmed' | 'confirmed_by_family' | 'declined' | 'pending';
+  rsvp: PrivateRsvp | null;
+  matchedVia: 'phone' | 'member' | 'companion' | null;
+  confirmedByFirstName: string | null;
+}
+
+export function matchInviteeToRsvp(
+  invitee: InviteeRecord,
+  groups: InvitationGroup[],
+  rsvps: PrivateRsvp[],
+): InviteeRsvpMatch {
+  const invDigits = normalizePhoneDigits(invitee.phoneNormalized || invitee.phone);
+
+  // 1. Coincidencia directa por teléfono normalizado
+  if (invDigits.length >= 7) {
+    const phoneMatch = rsvps.find(
+      (r) => normalizePhoneDigits(r.guestPhone) === invDigits,
+    );
+    if (phoneMatch) {
+      if (!phoneMatch.attending) {
+        return {
+          status: 'declined',
+          rsvp: phoneMatch,
+          matchedVia: 'phone',
+          confirmedByFirstName: null,
+        };
+      }
+      if (!isSeatBearingAttendance(phoneMatch)) {
+        return {
+          status: 'confirmed_by_family',
+          rsvp: phoneMatch,
+          matchedVia: 'phone',
+          confirmedByFirstName: phoneMatch.guestName.trim().split(/\s+/)[0] || null,
+        };
+      }
+      return {
+        status: 'confirmed',
+        rsvp: phoneMatch,
+        matchedVia: 'phone',
+        confirmedByFirstName: phoneMatch.guestName.trim().split(/\s+/)[0] || null,
+      };
+    }
+  }
+
+  // 2 y 3. Coincidencia dentro de su grupo asignado (integrante nominal o acompañante)
+  const group = invitee.groupId
+    ? groups.find((g) => g.id === invitee.groupId)
+    : undefined;
+  if (group) {
+    const slugLower = group.slug.toLowerCase();
+    const groupRsvps = rsvps.filter(
+      (r) => r.groupSlug?.trim().toLowerCase() === slugLower && r.attending,
+    );
+
+    const linkedMember = (group.members ?? []).find(
+      (m) =>
+        m.inviteeId === invitee.id ||
+        namesLikelyMatch(m.name, invitee.fullName),
+    );
+    if (linkedMember) {
+      const byMemberId = groupRsvps.find((r) =>
+        (r.confirmedMemberIds ?? []).includes(linkedMember.id),
+      );
+      if (byMemberId) {
+        const isSelf = namesLikelyMatch(byMemberId.guestName, invitee.fullName);
+        const byFirst = byMemberId.guestName.trim().split(/\s+/)[0] || null;
+        return {
+          status: isSelf ? 'confirmed' : 'confirmed_by_family',
+          rsvp: byMemberId,
+          matchedVia: 'member',
+          confirmedByFirstName: byFirst,
+        };
+      }
+    }
+
+    const byCompanion = groupRsvps.find((r) => {
+      if (namesLikelyMatch(r.guestName, invitee.fullName)) return true;
+      return parseCompanionNamesList(r.companionsNotes).some((comp) =>
+        namesLikelyMatch(comp, invitee.fullName),
+      );
+    });
+    if (byCompanion) {
+      const isSelf = namesLikelyMatch(byCompanion.guestName, invitee.fullName);
+      const byFirst = byCompanion.guestName.trim().split(/\s+/)[0] || null;
+      return {
+        status: isSelf ? 'confirmed' : 'confirmed_by_family',
+        rsvp: byCompanion,
+        matchedVia: 'companion',
+        confirmedByFirstName: byFirst,
+      };
+    }
+  }
+
+  return {
+    status: 'pending',
+    rsvp: null,
+    matchedVia: null,
+    confirmedByFirstName: null,
+  };
+}
+
+export function matchRsvpToInvitee(
+  rsvp: PrivateRsvp,
+  invitees: InviteeRecord[],
+  groups: InvitationGroup[],
+): InviteeRecord | null {
+  const rsvpDigits = normalizePhoneDigits(rsvp.guestPhone);
+  if (rsvpDigits.length >= 7) {
+    const byPhone = invitees.find(
+      (inv) => normalizePhoneDigits(inv.phoneNormalized || inv.phone) === rsvpDigits,
+    );
+    if (byPhone) return byPhone;
+  }
+
+  const slugLower = rsvp.groupSlug?.trim().toLowerCase();
+  if (slugLower) {
+    const group = groups.find((g) => g.slug.toLowerCase() === slugLower);
+    if (group) {
+      const byGroupName = invitees.find(
+        (inv) =>
+          inv.groupId === group.id && namesLikelyMatch(rsvp.guestName, inv.fullName),
+      );
+      if (byGroupName) return byGroupName;
+    }
+  }
+
+  return null;
+}
+
+export interface UnifiedRosterRow {
+  key: string;
+  inviteeId: string | null;
+  name: string;
+  phone: string | null;
+  hasPhone: boolean;
+  familySide: FamilySide;
+  group: InvitationGroup | null;
+  inviteStatus: InviteStatus | null;
+  rsvpStatus: 'confirmed' | 'confirmed_by_family' | 'declined' | 'pending';
+  confirmedByFirstName: string | null;
+  rsvp: PrivateRsvp | null;
+  source: 'invitee' | 'group_member_no_phone' | 'new_via_link';
+  isNewViaLink: boolean;
+}
+
+export interface ConfirmedPersonRow {
+  key: string;
+  name: string;
+  role: GroupMemberRole;
+  isCompanion: boolean;
+  registeredByName: string;
+  phone: string;
+  groupName: string | null;
+  familySide: FamilySide;
+  isNewViaLink: boolean;
+  rsvpId: string;
+}
+
+export interface FamilySideCounts {
+  invitedCount: number;
+  sentCount: number;
+  confirmedPeopleCount: number;
+  pendingCount: number;
+  declinedCount: number;
+}
+
+export interface UnifiedAttendanceReport {
+  rosterRows: UnifiedRosterRow[];
+  confirmedPeopleRows: ConfirmedPersonRow[];
+  sideSummary: Record<FamilySide, FamilySideCounts> & { newViaLinkConfirmed: number };
+}
+
+export function buildUnifiedAttendanceReport(
+  invitees: InviteeRecord[],
+  groups: InvitationGroup[],
+  rsvps: PrivateRsvp[],
+): UnifiedAttendanceReport {
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const groupBySlug = new Map(groups.map((g) => [g.slug.toLowerCase(), g]));
+  const rosterRows: UnifiedRosterRow[] = [];
+  const matchedRsvpIds = new Set<string>();
+
+  for (const inv of invitees) {
+    const grp = inv.groupId ? groupById.get(inv.groupId) ?? null : null;
+    const match = matchInviteeToRsvp(inv, groups, rsvps);
+    if (match.rsvp) {
+      matchedRsvpIds.add(match.rsvp.id);
+    }
+    const digits = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
+    rosterRows.push({
+      key: `inv:${inv.id}`,
+      inviteeId: inv.id,
+      name: inv.fullName,
+      phone: inv.phone || null,
+      hasPhone: digits.length >= 7,
+      familySide: inv.familySide,
+      group: grp,
+      inviteStatus: inv.inviteStatus,
+      rsvpStatus: match.status,
+      confirmedByFirstName: match.confirmedByFirstName,
+      rsvp: match.rsvp,
+      source: 'invitee',
+      isNewViaLink: false,
+    });
+  }
+
+  const trackedInviteeIds = new Set(invitees.map((i) => i.id));
+  for (const grp of groups) {
+    const slugLower = grp.slug.toLowerCase();
+    const groupRsvps = rsvps.filter(
+      (r) => r.groupSlug?.trim().toLowerCase() === slugLower && r.attending,
+    );
+    for (const m of grp.members ?? []) {
+      if (m.inviteeId && trackedInviteeIds.has(m.inviteeId)) continue;
+      const alreadyInInvitees = invitees.some(
+        (inv) => inv.groupId === grp.id && namesLikelyMatch(inv.fullName, m.name),
+      );
+      if (alreadyInInvitees) continue;
+
+      const directRsvp =
+        groupRsvps.find((r) => (r.confirmedMemberIds ?? []).includes(m.id)) ??
+        groupRsvps.find((r) => {
+          const people = [r.guestName, ...parseCompanionNamesList(r.companionsNotes)];
+          return people.some((p) => namesLikelyMatch(p, m.name));
+        }) ??
+        null;
+
+      if (directRsvp) {
+        matchedRsvpIds.add(directRsvp.id);
+      }
+      const isSelf = directRsvp ? namesLikelyMatch(directRsvp.guestName, m.name) : false;
+      const memberDigits = m.phone ? normalizePhoneDigits(m.phone) : '';
+
+      rosterRows.push({
+        key: `mem:${grp.id}:${m.id}`,
+        inviteeId: null,
+        name: m.name,
+        phone: m.phone ?? null,
+        hasPhone: memberDigits.length >= 7,
+        familySide: m.familySide ?? 'unspecified',
+        group: grp,
+        inviteStatus: null,
+        rsvpStatus: directRsvp
+          ? isSelf
+            ? 'confirmed'
+            : 'confirmed_by_family'
+          : 'pending',
+        confirmedByFirstName: directRsvp
+          ? directRsvp.guestName.trim().split(/\s+/)[0] || null
+          : null,
+        rsvp: directRsvp,
+        source: 'group_member_no_phone',
+        isNewViaLink: false,
+      });
+    }
+  }
+
+  for (const rsvp of rsvps) {
+    if (matchedRsvpIds.has(rsvp.id)) continue;
+    const matchedInv = matchRsvpToInvitee(rsvp, invitees, groups);
+    if (matchedInv) continue;
+
+    const grp = rsvp.groupSlug
+      ? groupBySlug.get(rsvp.groupSlug.trim().toLowerCase()) ?? null
+      : null;
+    const rsvpDigits = normalizePhoneDigits(rsvp.guestPhone);
+
+    rosterRows.push({
+      key: `rsvp:${rsvp.id}`,
+      inviteeId: null,
+      name: rsvp.guestName,
+      phone: rsvp.guestPhone || null,
+      hasPhone: rsvpDigits.length >= 7,
+      familySide: 'unspecified',
+      group: grp,
+      inviteStatus: null,
+      rsvpStatus: !rsvp.attending
+        ? 'declined'
+        : isSeatBearingAttendance(rsvp)
+          ? 'confirmed'
+          : 'confirmed_by_family',
+      confirmedByFirstName: rsvp.guestName.trim().split(/\s+/)[0] || null,
+      rsvp,
+      source: 'new_via_link',
+      isNewViaLink: true,
+    });
+  }
+
+  const confirmedPeopleRows: ConfirmedPersonRow[] = [];
+  for (const rsvp of rsvps) {
+    if (!isSeatBearingAttendance(rsvp)) continue;
+    const totalSeats = rsvp.adultsCount + rsvp.childrenCount;
+    if (totalSeats <= 0) continue;
+
+    const matchedInv = matchRsvpToInvitee(rsvp, invitees, groups);
+    const grp = rsvp.groupSlug
+      ? groupBySlug.get(rsvp.groupSlug.trim().toLowerCase()) ?? null
+      : null;
+    const familySide: FamilySide = matchedInv?.familySide ?? 'unspecified';
+    const isNewViaLink =
+      !matchedInv &&
+      !(grp?.members ?? []).some(
+        (m) =>
+          (rsvp.confirmedMemberIds ?? []).includes(m.id) ||
+          namesLikelyMatch(m.name, rsvp.guestName),
+      );
+    const groupName = grp?.groupName ?? (rsvp.groupSlug || null);
+    const titularFirst = rsvp.guestName.trim().split(/\s+/)[0] || 'Invitado';
+
+    const titularRole: GroupMemberRole = rsvp.adultsCount > 0 ? 'adult' : 'child';
+    confirmedPeopleRows.push({
+      key: `${rsvp.id}:0`,
+      name: rsvp.guestName,
+      role: titularRole,
+      isCompanion: false,
+      registeredByName: rsvp.guestName,
+      phone: rsvp.guestPhone,
+      groupName,
+      familySide,
+      isNewViaLink,
+      rsvpId: rsvp.id,
+    });
+
+    let remAdults = Math.max(0, rsvp.adultsCount - (titularRole === 'adult' ? 1 : 0));
+    let remChildren = Math.max(0, rsvp.childrenCount - (titularRole === 'child' ? 1 : 0));
+    const extraCount = remAdults + remChildren;
+    const emittedNames: string[] = [rsvp.guestName];
+    let slotIdx = 1;
+
+    const assignRole = (preferred?: GroupMemberRole): GroupMemberRole => {
+      if (preferred === 'child' && remChildren > 0) {
+        remChildren -= 1;
+        return 'child';
+      }
+      if (preferred === 'adult' && remAdults > 0) {
+        remAdults -= 1;
+        return 'adult';
+      }
+      if (remAdults > 0) {
+        remAdults -= 1;
+        return 'adult';
+      }
+      remChildren = Math.max(0, remChildren - 1);
+      return 'child';
+    };
+
+    if (grp && (rsvp.confirmedMemberIds ?? []).length > 0) {
+      for (const mid of rsvp.confirmedMemberIds ?? []) {
+        if (slotIdx > extraCount) break;
+        const member = (grp.members ?? []).find((m) => m.id === mid);
+        if (!member) continue;
+        if (emittedNames.some((n) => namesLikelyMatch(n, member.name))) continue;
+        emittedNames.push(member.name);
+        confirmedPeopleRows.push({
+          key: `${rsvp.id}:${slotIdx}`,
+          name: member.name,
+          role: assignRole(member.role),
+          isCompanion: true,
+          registeredByName: rsvp.guestName,
+          phone: member.phone || rsvp.guestPhone,
+          groupName,
+          familySide: member.familySide ?? familySide,
+          isNewViaLink: false,
+          rsvpId: rsvp.id,
+        });
+        slotIdx += 1;
+      }
+    }
+
+    for (const compName of parseCompanionNamesList(rsvp.companionsNotes)) {
+      if (slotIdx > extraCount) break;
+      if (emittedNames.some((n) => namesLikelyMatch(n, compName))) continue;
+      emittedNames.push(compName);
+      confirmedPeopleRows.push({
+        key: `${rsvp.id}:${slotIdx}`,
+        name: compName,
+        role: assignRole('adult'),
+        isCompanion: true,
+        registeredByName: rsvp.guestName,
+        phone: rsvp.guestPhone,
+        groupName,
+        familySide,
+        isNewViaLink,
+        rsvpId: rsvp.id,
+      });
+      slotIdx += 1;
+    }
+
+    while (remAdults > 0) {
+      confirmedPeopleRows.push({
+        key: `${rsvp.id}:${slotIdx}`,
+        name: `Acompañante de ${titularFirst}`,
+        role: 'adult',
+        isCompanion: true,
+        registeredByName: rsvp.guestName,
+        phone: rsvp.guestPhone,
+        groupName,
+        familySide,
+        isNewViaLink,
+        rsvpId: rsvp.id,
+      });
+      remAdults -= 1;
+      slotIdx += 1;
+    }
+
+    while (remChildren > 0) {
+      confirmedPeopleRows.push({
+        key: `${rsvp.id}:${slotIdx}`,
+        name: `Niño/a de ${titularFirst}`,
+        role: 'child',
+        isCompanion: true,
+        registeredByName: rsvp.guestName,
+        phone: rsvp.guestPhone,
+        groupName,
+        familySide,
+        isNewViaLink,
+        rsvpId: rsvp.id,
+      });
+      remChildren -= 1;
+      slotIdx += 1;
+    }
+  }
+
+  const emptySide = (): FamilySideCounts => ({
+    invitedCount: 0,
+    sentCount: 0,
+    confirmedPeopleCount: 0,
+    pendingCount: 0,
+    declinedCount: 0,
+  });
+
+  const sideSummary: Record<FamilySide, FamilySideCounts> & { newViaLinkConfirmed: number } = {
+    dad: emptySide(),
+    mom: emptySide(),
+    both: emptySide(),
+    unspecified: emptySide(),
+    newViaLinkConfirmed: 0,
+  };
+
+  for (const row of rosterRows) {
+    if (row.source === 'new_via_link') continue;
+    const bucket = sideSummary[row.familySide];
+    bucket.invitedCount += 1;
+    if (row.inviteStatus === 'sent') bucket.sentCount += 1;
+    if (row.rsvpStatus === 'pending') bucket.pendingCount += 1;
+    if (row.rsvpStatus === 'declined') bucket.declinedCount += 1;
+  }
+
+  for (const person of confirmedPeopleRows) {
+    sideSummary[person.familySide].confirmedPeopleCount += 1;
+    if (person.isNewViaLink) {
+      sideSummary.newViaLinkConfirmed += 1;
+    }
+  }
+
+  return {
+    rosterRows,
+    confirmedPeopleRows,
+    sideSummary,
   };
 }

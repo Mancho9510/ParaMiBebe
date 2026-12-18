@@ -75,38 +75,42 @@ function buildPublicGroupGreeting(
     : allEntries.reduce((sum, entry) => sum + entry.seatsCount, 0);
 
   const seatBearingRsvps = groupRsvps.filter(isSeatBearingAttendance);
-  const members: PublicGroupMemberStatus[] = (group.members ?? []).map((member) => {
-    if (!showAttendees) {
-      return {
-        id: member.id,
-        name: member.name,
-        role: member.role,
-        confirmedByFirstName: null,
-        confirmedRsvpId: null,
-      };
-    }
+  // En grupos libres nunca exponemos la lista privada de integrantes al público;
+  // en grupos familiares solo proyectamos la whitelist segura sin teléfonos ni IDs internos.
+  const members: PublicGroupMemberStatus[] = isOpenGroup
+    ? []
+    : (group.members ?? []).map((member) => {
+        if (!showAttendees) {
+          return {
+            id: member.id,
+            name: member.name,
+            role: member.role,
+            confirmedByFirstName: null,
+            confirmedRsvpId: null,
+          };
+        }
 
-    const directMatch = seatBearingRsvps.find((r) =>
-      (r.confirmedMemberIds ?? []).includes(member.id),
-    );
-    const legacyMatch =
-      directMatch ??
-      seatBearingRsvps.find((r) => {
-        if ((r.confirmedMemberIds ?? []).length > 0) return false;
-        const people = [r.guestName, ...parseCompanionNamesList(r.companionsNotes)];
-        return people.some((person) => namesLikelyMatch(person, member.name));
+        const directMatch = seatBearingRsvps.find((r) =>
+          (r.confirmedMemberIds ?? []).includes(member.id),
+        );
+        const legacyMatch =
+          directMatch ??
+          seatBearingRsvps.find((r) => {
+            if ((r.confirmedMemberIds ?? []).length > 0) return false;
+            const people = [r.guestName, ...parseCompanionNamesList(r.companionsNotes)];
+            return people.some((person) => namesLikelyMatch(person, member.name));
+          });
+
+        return {
+          id: member.id,
+          name: member.name,
+          role: member.role,
+          confirmedByFirstName: legacyMatch
+            ? firstNameOnly(legacyMatch.guestName, 'Familiar')
+            : null,
+          confirmedRsvpId: legacyMatch?.id ?? null,
+        };
       });
-
-    return {
-      id: member.id,
-      name: member.name,
-      role: member.role,
-      confirmedByFirstName: legacyMatch
-        ? firstNameOnly(legacyMatch.guestName, 'Familiar')
-        : null,
-      confirmedRsvpId: legacyMatch?.id ?? null,
-    };
-  });
 
   // Privacidad estricta: solo los aportes de ESTE mismo grupo si el toggle está activado
   const groupGiftActivity: Record<string, PublicGroupGiftContributor[]> = {};

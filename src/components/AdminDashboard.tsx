@@ -32,23 +32,33 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  buildUnifiedAttendanceReport,
   countConfirmedFamilies,
   detectAdminDuplicateWarnings,
   getEffectiveGroupSeats,
   isSeatBearingAttendance,
+  matchRsvpToInvitee,
   namesLikelyMatch,
+  normalizePhoneDigits,
   parseCompanionNamesList,
 } from '@/lib/family-dedup';
-import { formatCop } from '@/lib/format';
+import { buildWhatsappUrl, formatCop } from '@/lib/format';
+import {
+  buildPersonalizedInvitationMessage,
+  buildReminderWhatsappMessage,
+} from '@/lib/message-dispatcher';
 import { resolveThemedImageUrl } from '@/lib/theme-assets';
 import type {
   AdminDashboardPayload,
   BalloonStyle,
+  FamilySide,
   FontPreset,
   GiftCategory,
   GiftRecord,
   GroupMemberRole,
   InvitationGroup,
+  InviteeRecord,
+  InviteStatus,
   PrivateRsvp,
   PublicWish,
   ThemeVariant,
@@ -132,12 +142,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [groupShowAttendees, setGroupShowAttendees] = useState(false);
   const [groupShowGiftActivity, setGroupShowGiftActivity] = useState(false);
   const [groupMembers, setGroupMembers] = useState<
-    Array<{ id?: string; name: string; role: GroupMemberRole }>
+    Array<{
+      id?: string;
+      name: string;
+      role: GroupMemberRole;
+      phone?: string | null;
+      familySide?: FamilySide;
+      inviteeId?: string | null;
+    }>
   >([]);
   const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberPhone, setNewMemberPhone] = useState('');
+  const [newMemberSide, setNewMemberSide] = useState<FamilySide>('dad');
   const [newMemberRole, setNewMemberRole] = useState<GroupMemberRole>('adult');
+  const [pickInviteeForGroup, setPickInviteeForGroup] = useState('');
+  const [pendingRemoveMember, setPendingRemoveMember] = useState<{
+    index: number;
+    name: string;
+    inviteeId: string;
+  } | null>(null);
+  const [deleteRemovedInviteeIds, setDeleteRemovedInviteeIds] = useState<string[]>([]);
 
   // Control y edición de invitados / cruces (Capa D)
+  const [guestsSubView, setGuestsSubView] = useState<'rsvps' | 'roster'>('rsvps');
+  const [rosterFilter, setRosterFilter] = useState<
+    'all' | 'people' | 'sent_pending' | 'pending' | 'declined' | 'new_via_link'
+  >('all');
   const [showOnlyDuplicates, setShowOnlyDuplicates] = useState(false);
   const [editingRsvpId, setEditingRsvpId] = useState<string | null>(null);
   const [editRsvpAttending, setEditRsvpAttending] = useState(true);
@@ -317,6 +347,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       (r) => (duplicateReport.rsvpWarnings[r.id]?.length ?? 0) > 0,
     );
   }, [data, showOnlyDuplicates, duplicateReport]);
+
+  const attendanceReport = useMemo(() => {
+    if (!data) {
+      return buildUnifiedAttendanceReport([], [], []);
+    }
+    return buildUnifiedAttendanceReport(data.invitees ?? [], data.groups, data.rsvps);
+  }, [data]);
+
+  const filteredRoster = useMemo(() => {
+    if (rosterFilter === 'all') return attendanceReport.rosterRows;
+    if (rosterFilter === 'sent_pending') {
+      return attendanceReport.rosterRows.filter(
+        (i) => i.inviteStatus === 'sent' && i.rsvpStatus === 'pending' && i.hasPhone,
+      );
+    }
+    if (rosterFilter === 'new_via_link') {
+      return attendanceReport.rosterRows.filter((i) => i.isNewViaLink);
+    }
+    if (rosterFilter === 'pending' || rosterFilter === 'declined') {
+      return attendanceReport.rosterRows.filter((i) => i.rsvpStatus === rosterFilter);
+    }
+    return attendanceReport.rosterRows;
+  }, [attendanceReport, rosterFilter]);
 
   const rsvpsWithMessages = useMemo(() => {
     if (!data) return [];
@@ -545,7 +598,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGroupShowGiftActivity(false);
     setGroupMembers([]);
     setNewMemberName('');
+    setNewMemberPhone('');
+    setNewMemberSide('dad');
     setNewMemberRole('adult');
+    setPickInviteeForGroup('');
+    setPendingRemoveMember(null);
+    setDeleteRemovedInviteeIds([]);
   };
 
   const startEditGroup = (grp: InvitationGroup) => {
@@ -560,27 +618,97 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGroupShowGiftActivity(Boolean(grp.showGroupGiftActivity));
     setGroupMembers((grp.members ?? []).map((m) => ({ ...m })));
     setNewMemberName('');
+    setNewMemberPhone('');
+    setNewMemberSide('dad');
     setNewMemberRole('adult');
+    setPickInviteeForGroup('');
+    setPendingRemoveMember(null);
+    setDeleteRemovedInviteeIds([]);
   };
 
   const handleAddGroupMember = () => {
     const clean = newMemberName.trim().replace(/\s+/g, ' ');
     if (clean.length < 2) return;
-    const next = [...groupMembers, { name: clean, role: newMemberRole }];
+    const rawDigits = newMemberPhone.replace(/\D/g, '');
+    let cleanPhone: string | null = null;
+    if (rawDigits.length >= 7 && rawDigits.length <= 15) {
+      if (rawDigits.length === 10 && rawDigits.startsWith('3')) {
+        cleanPhone = `+57${rawDigits}`;
+      } else if (newMemberPhone.includes('+') || rawDigits.startsWith('57')) {
+        cleanPhone = `+${rawDigits}`;
+      } else {
+        cleanPhone = rawDigits;
+      }
+    }
+    const next = [
+      ...groupMembers,
+      {
+        name: clean,
+        role: newMemberRole,
+        ...(cleanPhone ? { phone: cleanPhone, familySide: newMemberSide } : {}),
+      },
+    ];
     setGroupMembers(next);
     const currentSeats = parseInt(groupSeats, 10) || 0;
-    if (currentSeats < next.length) {
+    if (!groupIsOpen && currentSeats < next.length) {
       setGroupSeats(String(next.length));
     }
     setNewMemberName('');
+    setNewMemberPhone('');
+  };
+
+  const handleAddInviteeToGroupMembers = (inv: InviteeRecord) => {
+    const invDigits = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
+    const exists = groupMembers.some(
+      (m) =>
+        m.inviteeId === inv.id ||
+        (invDigits.length >= 7 && m.phone && normalizePhoneDigits(m.phone) === invDigits),
+    );
+    if (exists) return;
+    const next = [
+      ...groupMembers,
+      {
+        name: inv.fullName,
+        role: 'adult' as GroupMemberRole,
+        phone: inv.phone,
+        familySide: inv.familySide,
+        inviteeId: inv.id,
+      },
+    ];
+    setGroupMembers(next);
+    const currentSeats = parseInt(groupSeats, 10) || 0;
+    if (!groupIsOpen && currentSeats < next.length) {
+      setGroupSeats(String(next.length));
+    }
+    setPickInviteeForGroup('');
+  };
+
+  const applyMemberRemoval = (index: number, alsoDeleteInvitee: boolean) => {
+    const target = groupMembers[index];
+    if (alsoDeleteInvitee && target?.inviteeId) {
+      setDeleteRemovedInviteeIds((prev) =>
+        prev.includes(target.inviteeId!) ? prev : [...prev, target.inviteeId!],
+      );
+    }
+    const next = groupMembers.filter((_, idx) => idx !== index);
+    setGroupMembers(next);
+    if (!groupIsOpen) {
+      setGroupSeats(String(Math.max(1, next.length)));
+    }
+    setPendingRemoveMember(null);
   };
 
   const handleRemoveGroupMember = (index: number) => {
-    const next = groupMembers.filter((_, idx) => idx !== index);
-    setGroupMembers(next);
-    if (next.length > 0) {
-      setGroupSeats(String(next.length));
+    const target = groupMembers[index];
+    if (target?.inviteeId) {
+      setPendingRemoveMember({
+        index,
+        name: target.name,
+        inviteeId: target.inviteeId,
+      });
+      return;
     }
+    applyMemberRemoval(index, false);
   };
 
   const handleSaveGroup = async (e: React.FormEvent) => {
@@ -614,7 +742,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 maxSeatsPerRsvp: maxPerRsvpNum,
                 showGroupAttendees: groupShowAttendees,
                 showGroupGiftActivity: groupShowGiftActivity,
-                members: groupIsOpen ? [] : groupMembers,
+                members: groupMembers,
+                ...(deleteRemovedInviteeIds.length > 0
+                  ? { deleteRemovedInviteeIds }
+                  : {}),
               }
             : {
                 slug: cleanSlug,
@@ -625,7 +756,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 maxSeatsPerRsvp: maxPerRsvpNum,
                 showGroupAttendees: groupShowAttendees,
                 showGroupGiftActivity: groupShowGiftActivity,
-                members: groupIsOpen ? [] : groupMembers,
+                members: groupMembers,
               },
         ),
       },
@@ -635,10 +766,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const wasEditing = Boolean(editingGroupId);
       resetGroupForm();
       await refreshDashboard();
-      showToast(wasEditing ? 'Grupo familiar actualizado.' : 'Grupo familiar creado.');
+      showToast(
+        wasEditing
+          ? 'Grupo familiar actualizado y sincronizado con Lista de Invitados.'
+          : 'Grupo familiar creado y sincronizado con Lista de Invitados.',
+      );
     } else {
       const err = (await res.json()) as { error?: string };
-      showToast(err.error || 'No se pudo guardar el grupo.');
+      showToast(err.error || 'No se pudo guardar el grupo.', 'error');
     }
   };
 
@@ -758,11 +893,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
 
     const csv = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'invitados-baby-shower-gabriel.csv';
+    a.download = 'confirmaciones-baby-shower.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportPeopleCsv = () => {
+    if (!data) return;
+    const headers = [
+      'Nombre',
+      'Tipo',
+      'Rol',
+      'Grupo',
+      'Lado',
+      'Origen',
+      'TelefonoContacto',
+      'RegistradoPor',
+    ];
+    const escapeCell = (val: string | number | boolean | null) => {
+      const raw = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const sideLabel = (side: FamilySide) =>
+      side === 'dad'
+        ? 'Papá'
+        : side === 'mom'
+          ? 'Mamá'
+          : side === 'both'
+            ? 'Ambos'
+            : 'Sin asignar';
+
+    const rows = attendanceReport.confirmedPeopleRows.map((p) =>
+      [
+        p.name,
+        p.isCompanion ? 'Acompañante' : 'Titular',
+        p.role === 'child' ? 'Niño/a' : 'Adulto',
+        p.groupName || 'Enlace general',
+        sideLabel(p.familySide),
+        p.isNewViaLink ? 'Nuevo por enlace' : 'En lista / grupo',
+        p.phone,
+        p.registeredByName,
+      ]
+        .map(escapeCell)
+        .join(','),
+    );
+
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'asistentes-persona-por-persona.csv';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -967,7 +1153,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Navegación de pestañas */}
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'guests' as AdminTab, label: 'Confirmados (RSVP)', icon: Users },
+            {
+              id: 'guests' as AdminTab,
+              label: `Asistentes (${attendanceReport.confirmedPeopleRows.length})`,
+              icon: Users,
+            },
             {
               id: 'invitees' as AdminTab,
               label: `Lista y Envíos (${data.invitees?.length ?? 0})`,
@@ -1002,15 +1192,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           })}
         </div>
 
-        {/* Tab 1: Invitados */}
+        {/* Tab 1: Invitados y Confirmaciones */}
         {activeTab === 'guests' && (
           <section className="watercolor-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-storybook text-2xl font-bold text-[#23394d]">
-                  Confirmaciones recibidas ({data.rsvps.length})
-                </h2>
-                {duplicateReport.alerts.length > 0 && (
+                <div className="inline-flex rounded-full bg-sky-50 border border-sky-200 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setGuestsSubView('rsvps')}
+                    className={`min-h-[34px] px-3.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                      guestsSubView === 'rsvps'
+                        ? 'bg-[#23394d] text-white'
+                        : 'text-[#4e677d] hover:text-[#23394d]'
+                    }`}
+                  >
+                    Confirmaciones recibidas ({data.rsvps.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGuestsSubView('roster')}
+                    className={`min-h-[34px] px-3.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                      guestsSubView === 'roster'
+                        ? 'bg-[#23394d] text-white'
+                        : 'text-[#4e677d] hover:text-[#23394d]'
+                    }`}
+                  >
+                    Listado de personas ({attendanceReport.rosterRows.length})
+                  </button>
+                </div>
+
+                {guestsSubView === 'rsvps' && duplicateReport.alerts.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowOnlyDuplicates((v) => !v)}
@@ -1031,15 +1243,326 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </button>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="btn-cloud-secondary !min-h-[42px] text-xs"
-              >
-                <Download className="w-4 h-4 text-[#5a9fd4]" />
-                <span>Exportar CSV</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportPeopleCsv}
+                  className="btn-cloud-primary !min-h-[40px] text-xs !px-3.5"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>CSV Personas ({attendanceReport.confirmedPeopleRows.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="btn-cloud-secondary !min-h-[40px] text-xs"
+                >
+                  <Download className="w-4 h-4 text-[#5a9fd4]" />
+                  <span>CSV Registros</span>
+                </button>
+              </div>
             </div>
+
+            {/* Resumen Papá vs Mamá */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {(
+                [
+                  { id: 'dad' as const, label: 'Lado Papá', accent: 'border-sky-200 bg-sky-50/60' },
+                  { id: 'mom' as const, label: 'Lado Mamá', accent: 'border-rose-200 bg-rose-50/50' },
+                  { id: 'both' as const, label: 'Ambos lados', accent: 'border-indigo-200 bg-indigo-50/50' },
+                  { id: 'unspecified' as const, label: 'Sin asignar / Enlace', accent: 'border-slate-200 bg-slate-50/70' },
+                ]
+              ).map((side) => {
+                const counts = attendanceReport.sideSummary[side.id];
+                return (
+                  <div key={side.id} className={`p-3 rounded-2xl border ${side.accent}`}>
+                    <p className="text-[11px] font-bold text-[#4e677d]">{side.label}</p>
+                    <p className="text-lg font-bold text-[#23394d] tabular-nums mt-0.5">
+                      {counts.confirmedPeopleCount} confirmadas
+                    </p>
+                    <p className="text-[11px] text-[#4e677d] tabular-nums">
+                      {counts.invitedCount} en lista · {counts.pendingCount} pendientes
+                      {side.id === 'unspecified' && attendanceReport.sideSummary.newViaLinkConfirmed > 0
+                        ? ` · ${attendanceReport.sideSummary.newViaLinkConfirmed} por enlace`
+                        : ''}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            {guestsSubView === 'roster' ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `Todos (${attendanceReport.rosterRows.length})` },
+                        {
+                          id: 'people',
+                          label: `Confirmados persona a persona (${attendanceReport.confirmedPeopleRows.length})`,
+                        },
+                        {
+                          id: 'sent_pending',
+                          label: `Enviados sin confirmar (${
+                            attendanceReport.rosterRows.filter(
+                              (i) =>
+                                i.inviteStatus === 'sent' &&
+                                i.rsvpStatus === 'pending' &&
+                                i.hasPhone,
+                            ).length
+                          })`,
+                        },
+                        {
+                          id: 'pending',
+                          label: `Sin confirmar (${
+                            attendanceReport.rosterRows.filter((i) => i.rsvpStatus === 'pending').length
+                          })`,
+                        },
+                        {
+                          id: 'declined',
+                          label: `No asisten (${
+                            attendanceReport.rosterRows.filter((i) => i.rsvpStatus === 'declined').length
+                          })`,
+                        },
+                        {
+                          id: 'new_via_link',
+                          label: `Nuevos por enlace (${
+                            attendanceReport.rosterRows.filter((i) => i.isNewViaLink).length
+                          })`,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setRosterFilter(f.id)}
+                        className={`min-h-[34px] px-3 rounded-full text-xs font-bold border cursor-pointer ${
+                          rosterFilter === f.id
+                            ? f.id === 'sent_pending'
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : f.id === 'people'
+                                ? 'bg-[#5e9e88] text-white border-[#5e9e88]'
+                                : 'bg-[#5a9fd4] text-white border-[#5a9fd4]'
+                            : 'bg-white text-[#4e677d] border-sky-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('invitees')}
+                    className="btn-cloud-secondary !min-h-[36px] text-xs !px-3"
+                  >
+                    <UserPlus className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                    <span>Gestionar en Lista y Envíos</span>
+                  </button>
+                </div>
+
+                {rosterFilter === 'people' ? (
+                  attendanceReport.confirmedPeopleRows.length === 0 ? (
+                    <p className="text-sm text-[#4e677d] py-8 text-center">
+                      Aún no hay asistentes confirmados para desglosar.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {attendanceReport.confirmedPeopleRows.map((person) => (
+                        <div
+                          key={person.key}
+                          className="p-3 rounded-2xl bg-white border border-sky-100 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="font-bold text-sm text-[#23394d]">
+                              {person.name}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                              {person.role === 'child' ? 'Niño/a' : 'Adulto'}
+                            </span>
+                            {person.isCompanion && (
+                              <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-semibold text-[#3d7fb4]">
+                                Acompañante de {person.registeredByName.split(' ')[0]}
+                              </span>
+                            )}
+                            {person.groupName && (
+                              <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-800">
+                                {person.groupName}
+                              </span>
+                            )}
+                            {person.familySide !== 'unspecified' && (
+                              <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
+                                {person.familySide === 'dad'
+                                  ? 'Papá'
+                                  : person.familySide === 'mom'
+                                    ? 'Mamá'
+                                    : 'Ambos'}
+                              </span>
+                            )}
+                            {person.isNewViaLink && (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-900">
+                                Nuevo por enlace
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs text-[#4e677d] tabular-nums">
+                            {person.phone}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : filteredRoster.length === 0 ? (
+                  <p className="text-sm text-[#4e677d] py-8 text-center">
+                    No hay invitados en este filtro todavía. Agrega contactos en &ldquo;Lista y Envíos&rdquo; o integra personas dentro de &ldquo;Grupos y Vaquitas&rdquo;.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {filteredRoster.map((item) => {
+                      const inviteUrl = item.group
+                        ? `${browserOrigin || ''}/invitacion/${encodeURIComponent(item.group.slug)}`
+                        : browserOrigin || '';
+                      const directWa =
+                        item.hasPhone && item.phone && inviteUrl
+                          ? buildWhatsappUrl(
+                              item.phone,
+                              buildPersonalizedInvitationMessage({
+                                inviteeName: item.name,
+                                group: item.group,
+                                settings: data.settings,
+                                inviteUrl,
+                              }),
+                            )
+                          : null;
+                      const reminderWa =
+                        item.hasPhone &&
+                        item.phone &&
+                        inviteUrl &&
+                        item.inviteStatus === 'sent' &&
+                        item.rsvpStatus === 'pending'
+                          ? buildWhatsappUrl(
+                              item.phone,
+                              buildReminderWhatsappMessage({
+                                inviteeName: item.name,
+                                group: item.group,
+                                settings: data.settings,
+                                inviteUrl,
+                              }),
+                            )
+                          : null;
+
+                      return (
+                        <div
+                          key={item.key}
+                          className="p-3.5 rounded-2xl bg-white border border-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-sm text-[#23394d]">
+                                {item.name}
+                              </span>
+                              {item.hasPhone && item.phone ? (
+                                <span className="text-xs text-[#4e677d] tabular-nums">
+                                  {item.phone}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-600">
+                                  Sin WhatsApp
+                                </span>
+                              )}
+                              {item.familySide !== 'unspecified' && (
+                                <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
+                                  {item.familySide === 'dad'
+                                    ? 'Papá'
+                                    : item.familySide === 'mom'
+                                      ? 'Mamá'
+                                      : 'Ambos'}
+                                </span>
+                              )}
+                              {item.group && (
+                                <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-800">
+                                  Grupo: {item.group.groupName}
+                                </span>
+                              )}
+                              {item.isNewViaLink && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-900">
+                                  Nuevo por enlace
+                                </span>
+                              )}
+                              {item.inviteStatus && (
+                                <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700">
+                                  Envío:{' '}
+                                  {item.inviteStatus === 'sent'
+                                    ? 'Enviado'
+                                    : item.inviteStatus === 'tested'
+                                      ? 'Probado'
+                                      : 'Pendiente'}
+                                </span>
+                              )}
+                              {item.rsvpStatus === 'confirmed' && item.rsvp && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-[10px] font-bold text-emerald-800">
+                                  ✓ Confirmó ({item.rsvp.adultsCount}A+{item.rsvp.childrenCount}N)
+                                </span>
+                              )}
+                              {item.rsvpStatus === 'confirmed_by_family' && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                                  ✓ Confirmado por {item.confirmedByFirstName || 'familiar'}
+                                </span>
+                              )}
+                              {item.rsvpStatus === 'declined' && (
+                                <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-700">
+                                  ✕ No asiste
+                                </span>
+                              )}
+                              {item.rsvpStatus === 'pending' && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+                                  ○ Pendiente por confirmar
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {reminderWa && (
+                              <a
+                                href={reminderWa}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold transition-colors"
+                              >
+                                <Send className="w-3 h-3 text-amber-700" />
+                                <span>Recordatorio WA</span>
+                              </a>
+                            )}
+                            {directWa && (
+                              <a
+                                href={directWa}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>WhatsApp</span>
+                              </a>
+                            )}
+                            {item.source === 'invitee' && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('invitees')}
+                                className="btn-cloud-secondary !min-h-[34px] text-xs !px-3"
+                              >
+                                Ir a envíos
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+            <>
 
             {duplicateReport.alerts.length > 0 && (
               <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200 space-y-2 text-xs text-amber-950">
@@ -1084,6 +1607,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           ?.name,
                     )
                     .filter((n): n is string => Boolean(n));
+                  const matchedInvitee = matchRsvpToInvitee(
+                    rsvp,
+                    data.invitees ?? [],
+                    data.groups,
+                  );
                   const isEditingThis = editingRsvpId === rsvp.id;
 
                   return (
@@ -1116,8 +1644,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </span>
                             {rsvp.groupSlug && (
                               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-[#3d7fb4]">
-                                {rsvp.groupSlug}
+                                {matchedGroupForRsvp?.groupName ?? rsvp.groupSlug}
                               </span>
+                            )}
+                            {matchedInvitee ? (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                En lista:{' '}
+                                {matchedInvitee.familySide === 'dad'
+                                  ? 'Papá'
+                                  : matchedInvitee.familySide === 'mom'
+                                    ? 'Mamá'
+                                    : matchedInvitee.familySide === 'both'
+                                      ? 'Ambos'
+                                      : 'Sin asignar'}
+                              </span>
+                            ) : (
+                              !(matchedGroupForRsvp?.members ?? []).some(
+                                (m) =>
+                                  (rsvp.confirmedMemberIds ?? []).includes(m.id) ||
+                                  namesLikelyMatch(m.name, rsvp.guestName),
+                              ) && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-300">
+                                  Nuevo por enlace
+                                </span>
+                              )
                             )}
                             {warnings.map((w) => (
                               <span
@@ -1297,6 +1847,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   );
                 })}
               </div>
+            )}
+            </>
             )}
           </section>
         )}
@@ -1823,19 +2375,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   />
                 </div>
 
-                {/* Capa C: Lista nominal opcional de integrantes (solo grupos con cupos fijos) */}
-                {!groupIsOpen && (
+                {/* Integrantes con nombre + teléfono sincronizados bidireccionalmente con Lista y Envíos */}
                 <div className="sm:col-span-2 p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 space-y-3">
                   <div>
                     <p className="text-xs font-bold text-[#23394d]">
-                      Integrantes con nombre (opcional — evita 100% los cruces)
+                      Integrantes del grupo (sincronizados con Lista y Envíos)
                     </p>
                     <p className="text-[11px] text-[#4e677d]">
-                      Si agregas a cada persona (ej: Papá, Mamá y niños), al abrir el enlace verán checkboxes con sus nombres y nadie podrá anotar dos veces a la misma persona.
+                      {groupIsOpen
+                        ? 'En grupo libre, estos nombres/teléfonos NO se muestran públicamente al abrir el enlace, pero se crean automáticamente en "Lista y Envíos" para enviarles WhatsApp y ver si ya confirmaron.'
+                        : 'Si agregas cada persona con su WhatsApp, aparecerán en el enlace familiar como checkboxes sin duplicarse y se sincronizarán automáticamente con "Lista y Envíos" y "Confirmaciones".'}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  {(data.invitees ?? []).length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-white/90 border border-sky-200 flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold text-[#3d7fb4]">
+                        Traer de tu lista de invitados:
+                      </span>
+                      <select
+                        value={pickInviteeForGroup}
+                        onChange={(e) => {
+                          const inv = (data.invitees ?? []).find(
+                            (i) => i.id === e.target.value,
+                          );
+                          if (inv) handleAddInviteeToGroupMembers(inv);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white text-xs font-semibold text-[#23394d] flex-1 min-w-[200px]"
+                      >
+                        <option value="">Selecciona un contacto ya agregado...</option>
+                        {(data.invitees ?? [])
+                          .filter((inv) => {
+                            const d = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
+                            return !groupMembers.some(
+                              (m) =>
+                                m.inviteeId === inv.id ||
+                                (d.length >= 7 &&
+                                  m.phone &&
+                                  normalizePhoneDigits(m.phone) === d),
+                            );
+                          })
+                          .map((inv) => (
+                            <option key={inv.id} value={inv.id}>
+                              {inv.fullName} ({inv.phone}){inv.groupId ? ' · ya en otro grupo' : ''}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                     <input
                       type="text"
                       value={newMemberName}
@@ -1846,23 +2435,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           handleAddGroupMember();
                         }
                       }}
-                      placeholder="Nombre del integrante (ej: Sofía Gómez)"
-                      className="cloud-input !min-h-[42px] text-xs flex-1 min-w-[200px]"
+                      placeholder="Nombre completo (ej: Sofía Gómez)"
+                      className="cloud-input !min-h-[42px] text-xs sm:col-span-4"
                     />
+                    <input
+                      type="tel"
+                      value={newMemberPhone}
+                      onChange={(e) => setNewMemberPhone(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddGroupMember();
+                        }
+                      }}
+                      placeholder="WhatsApp opcional (ej: 3001234567)"
+                      className="cloud-input !min-h-[42px] text-xs tabular-nums sm:col-span-3"
+                    />
+                    <select
+                      value={newMemberSide}
+                      onChange={(e) => setNewMemberSide(e.target.value as FamilySide)}
+                      className="cloud-input !min-h-[42px] text-xs sm:col-span-2"
+                    >
+                      <option value="dad">Papá</option>
+                      <option value="mom">Mamá</option>
+                      <option value="both">Ambos</option>
+                      <option value="unspecified">Sin lado</option>
+                    </select>
                     <select
                       value={newMemberRole}
                       onChange={(e) =>
                         setNewMemberRole(e.target.value as GroupMemberRole)
                       }
-                      className="cloud-input !min-h-[42px] text-xs w-32"
+                      className="cloud-input !min-h-[42px] text-xs sm:col-span-1"
                     >
                       <option value="adult">Adulto</option>
-                      <option value="child">Niño/a</option>
+                      <option value="child">Niño</option>
                     </select>
                     <button
                       type="button"
                       onClick={handleAddGroupMember}
-                      className="btn-cloud-secondary !min-h-[42px] text-xs !px-3.5"
+                      className="btn-cloud-secondary !min-h-[42px] text-xs !px-3 sm:col-span-2"
                     >
                       <Plus className="w-3.5 h-3.5 text-[#5a9fd4]" />
                       <span>Agregar</span>
@@ -1877,6 +2489,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-sky-200 text-xs text-[#23394d]"
                         >
                           <span className="font-bold">{member.name}</span>
+                          {member.phone && (
+                            <span className="text-[11px] text-[#4e677d] tabular-nums">
+                              · {member.phone}
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -1908,8 +2525,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ))}
                     </div>
                   )}
+
+                  {pendingRemoveMember && (
+                    <div
+                      role="alertdialog"
+                      aria-label="Opciones para quitar integrante"
+                      className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2 text-xs text-amber-950"
+                    >
+                      <p className="font-bold">
+                        ¿Cómo deseas quitar a &ldquo;{pendingRemoveMember.name}&rdquo;?
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => applyMemberRemoval(pendingRemoveMember.index, false)}
+                          className="px-3 py-1.5 rounded-full bg-white border border-amber-300 text-[#23394d] font-bold hover:bg-sky-50 cursor-pointer"
+                        >
+                          Solo quitar del grupo (queda en lista general)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyMemberRemoval(pendingRemoveMember.index, true)}
+                          className="px-3 py-1.5 rounded-full bg-rose-600 text-white font-bold hover:bg-rose-700 cursor-pointer"
+                        >
+                          Eliminar totalmente de la lista
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingRemoveMember(null)}
+                          className="px-2.5 py-1.5 text-[#4e677d] font-semibold hover:text-[#23394d] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                )}
 
                 <div className="sm:col-span-2">
                   <button type="submit" className="btn-cloud-primary text-sm">
@@ -2000,7 +2651,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {grp.members && grp.members.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           {grp.members.map((member) => {
+                            const memberDigits = member.phone
+                              ? normalizePhoneDigits(member.phone)
+                              : '';
                             const matchedRsvp =
+                              (memberDigits.length >= 7
+                                ? groupSeatRsvps.find(
+                                    (r) =>
+                                      normalizePhoneDigits(r.guestPhone) === memberDigits,
+                                  )
+                                : undefined) ??
                               groupSeatRsvps.find((r) =>
                                 (r.confirmedMemberIds ?? []).includes(member.id),
                               ) ??
@@ -2016,19 +2676,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               });
                             const byFirst =
                               matchedRsvp?.guestName.trim().split(/\s+/)[0] || null;
+                            const memberHasPhone = memberDigits.length >= 7 && member.phone;
+                            const memberWaHref = memberHasPhone
+                              ? buildWhatsappUrl(
+                                  member.phone!,
+                                  buildPersonalizedInvitationMessage({
+                                    inviteeName: member.name,
+                                    group: grp,
+                                    settings: data.settings,
+                                    inviteUrl: url,
+                                  }),
+                                )
+                              : null;
 
                             return (
                               <span
                                 key={member.id}
-                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
                                   byFirst
                                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                     : 'bg-sky-50/70 text-[#4e677d] border-sky-200'
                                 }`}
                               >
-                                {byFirst
-                                  ? `✓ ${member.name} (por ${byFirst})`
-                                  : `○ ${member.name}`}
+                                <span>
+                                  {byFirst
+                                    ? `✓ ${member.name} (por ${byFirst})`
+                                    : `○ ${member.name}`}
+                                  {member.phone ? ` · ${member.phone}` : ''}
+                                </span>
+                                {memberWaHref && (
+                                  <a
+                                    href={memberWaHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`Enviar WhatsApp personal a ${member.name}`}
+                                    className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  >
+                                    <MessageCircle className="w-2.5 h-2.5" />
+                                  </a>
+                                )}
                               </span>
                             );
                           })}

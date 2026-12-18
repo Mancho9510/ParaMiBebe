@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   FlaskConical,
+  FolderPlus,
   MessageCircle,
   Plus,
   Search,
@@ -20,11 +21,18 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { detectInviteeDuplicates } from '@/lib/family-dedup';
+import {
+  detectInviteeDuplicates,
+  matchInviteeToRsvp,
+  namesLikelyMatch,
+  normalizePhoneDigits,
+  type InviteeRsvpMatch,
+} from '@/lib/family-dedup';
 import { buildWhatsappUrl } from '@/lib/format';
 import {
   buildCardDownloadUrl,
   buildPersonalizedInvitationMessage,
+  buildReminderWhatsappMessage,
   copyCardImageAndOpenWhatsapp,
 } from '@/lib/message-dispatcher';
 import type {
@@ -104,7 +112,22 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
 }) => {
   const [sideFilter, setSideFilter] = useState<'all' | FamilySide>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | InviteStatus>('all');
+  const [rsvpFilter, setRsvpFilter] = useState<
+    'all' | 'confirmed' | 'pending' | 'sent_pending'
+  >('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Selección múltiple para armar o mover a grupos
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [showGroupBuilder, setShowGroupBuilder] = useState(false);
+  const [builderGroupName, setBuilderGroupName] = useState('');
+  const [builderIsOpen, setBuilderIsOpen] = useState(false);
+  const [builderShowAttendees, setBuilderShowAttendees] = useState(true);
+  const [builderShowPools, setBuilderShowPools] = useState(false);
+  const [builderMessage, setBuilderMessage] = useState('');
+  const [creatingBuilderGroup, setCreatingBuilderGroup] = useState(false);
+  const [moveTargetGroupId, setMoveTargetGroupId] = useState('');
+  const [movingSelected, setMovingSelected] = useState(false);
 
   // Carga rápida individual
   const [fullName, setFullName] = useState('');
@@ -141,6 +164,14 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
 
+  const rsvpMatchMap = useMemo(() => {
+    const map = new Map<string, InviteeRsvpMatch>();
+    for (const inv of invitees) {
+      map.set(inv.id, matchInviteeToRsvp(inv, groups, rsvps));
+    }
+    return map;
+  }, [invitees, groups, rsvps]);
+
   const duplicates = useMemo(
     () => detectInviteeDuplicates(invitees, rsvps),
     [invitees, rsvps],
@@ -151,6 +182,19 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
     return invitees.filter((inv) => {
       if (sideFilter !== 'all' && inv.familySide !== sideFilter) return false;
       if (statusFilter !== 'all' && inv.inviteStatus !== statusFilter) return false;
+      if (rsvpFilter !== 'all') {
+        const match = rsvpMatchMap.get(inv.id);
+        const isConfirmed =
+          match?.status === 'confirmed' || match?.status === 'confirmed_by_family';
+        if (rsvpFilter === 'confirmed' && !isConfirmed) return false;
+        if (rsvpFilter === 'pending' && match?.status !== 'pending') return false;
+        if (
+          rsvpFilter === 'sent_pending' &&
+          !(inv.inviteStatus === 'sent' && match?.status === 'pending')
+        ) {
+          return false;
+        }
+      }
       if (q) {
         const gName = inv.groupId ? groupMap.get(inv.groupId)?.groupName ?? '' : '';
         const matches =
@@ -161,7 +205,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
       }
       return true;
     });
-  }, [invitees, sideFilter, statusFilter, searchQuery, groupMap]);
+  }, [invitees, sideFilter, statusFilter, rsvpFilter, rsvpMatchMap, searchQuery, groupMap]);
 
   const stats = useMemo(() => {
     const total = invitees.length;
@@ -199,6 +243,38 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
     });
     return buildWhatsappUrl(overridePhone || inv.phone, message);
   };
+
+  const buildReminderWhatsappHref = (
+    inv: InviteeRecord,
+    invGroup: InvitationGroup | undefined | null,
+  ) => {
+    const inviteUrl = resolveInviteLink(invGroup);
+    const message = buildReminderWhatsappMessage({
+      inviteeName: inv.fullName,
+      group: invGroup,
+      settings,
+      inviteUrl,
+    });
+    return buildWhatsappUrl(inv.phone, message);
+  };
+
+  const groupMembersWithoutPhone = useMemo(() => {
+    const trackedIds = new Set(invitees.map((i) => i.id));
+    const list: Array<{ id: string; name: string; groupName: string }> = [];
+    for (const grp of groups) {
+      for (const m of grp.members ?? []) {
+        if (m.inviteeId && trackedIds.has(m.inviteeId)) continue;
+        const mDigits = m.phone ? normalizePhoneDigits(m.phone) : '';
+        if (mDigits.length >= 7) continue;
+        const alreadyInGroupList = invitees.some(
+          (i) => i.groupId === grp.id && namesLikelyMatch(i.fullName, m.name),
+        );
+        if (alreadyInGroupList) continue;
+        list.push({ id: `${grp.id}:${m.id}`, name: m.name, groupName: grp.groupName });
+      }
+    }
+    return list;
+  }, [groups, invitees]);
 
   const handleAddSingle = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -439,6 +515,117 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
       await handleDispatchSingle(nextPending, { markStatus: 'sent' });
     } finally {
       setBatchRunning(false);
+    }
+  };
+
+  const toggleSelectInvitee = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const handleSelectAllVisible = () => {
+    const visibleIds = filteredInvitees.map((i) => i.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleCreateGroupFromSelected = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingBuilderGroup || selectedIds.length === 0) return;
+    const cleanName = builderGroupName.trim().replace(/\s+/g, ' ');
+    if (cleanName.length < 2) {
+      onError('Escribe un nombre para el grupo (mínimo 2 caracteres).');
+      return;
+    }
+    const cleanSlug = cleanName
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    if (cleanSlug.length < 2) {
+      onError('El nombre debe tener letras o números válidos para crear el enlace.');
+      return;
+    }
+
+    const finalMessage =
+      builderMessage.trim() ||
+      `Con mucha ilusión queremos celebrar junto a ${cleanName} la llegada de ${settings.babyName}.`;
+
+    setCreatingBuilderGroup(true);
+    try {
+      const res = await fetch('/api/admin/groups', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: cleanSlug,
+          groupName: cleanName,
+          customMessage: finalMessage,
+          reservedSeats: builderIsOpen ? 2 : Math.max(1, selectedIds.length),
+          isOpenGroup: builderIsOpen,
+          maxSeatsPerRsvp: 2,
+          showGroupAttendees: builderShowAttendees,
+          showGroupGiftActivity: builderShowPools,
+          inviteeIds: selectedIds,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        onError(json.error || 'No se pudo armar el grupo.');
+        return;
+      }
+      const count = selectedIds.length;
+      setSelectedIds([]);
+      setShowGroupBuilder(false);
+      setBuilderGroupName('');
+      setBuilderMessage('');
+      onNotice(`Grupo "${cleanName}" creado con ${count} integrante(s) sincronizado(s).`);
+      await onRefresh();
+    } catch {
+      onError('Error de conexión al crear el grupo.');
+    } finally {
+      setCreatingBuilderGroup(false);
+    }
+  };
+
+  const handleMoveSelectedToGroup = async () => {
+    if (movingSelected || selectedIds.length === 0) return;
+    setMovingSelected(true);
+    try {
+      const targetGroup = moveTargetGroupId || null;
+      const results = await Promise.all(
+        selectedIds.map((id) =>
+          fetch(`/api/admin/invitees/${id}`, {
+            method: 'PATCH',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ groupId: targetGroup }),
+          }),
+        ),
+      );
+      const failed = results.filter((r) => !r.ok).length;
+      if (failed > 0) {
+        onError(`No se pudieron mover ${failed} invitado(s).`);
+      } else {
+        const gLabel = targetGroup
+          ? groupMap.get(targetGroup)?.groupName || 'el grupo'
+          : 'Enlace general (/)';
+        onNotice(`${selectedIds.length} invitado(s) asignado(s) a ${gLabel}.`);
+        setSelectedIds([]);
+      }
+      await onRefresh();
+    } catch {
+      onError('Error al mover los invitados seleccionados.');
+    } finally {
+      setMovingSelected(false);
     }
   };
 
@@ -951,7 +1138,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
           {(
             [
               { id: 'all', label: 'Todos estados' },
-              { id: 'draft', label: 'Pendientes' },
+              { id: 'draft', label: 'Pendientes envío' },
               { id: 'tested', label: 'Probados' },
               { id: 'sent', label: 'Enviados' },
             ] as const
@@ -969,7 +1156,177 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
               {s.label}
             </button>
           ))}
+
+          <span className="mx-1 text-sky-200">|</span>
+
+          {(
+            [
+              { id: 'all', label: 'Confirmación: Todas' },
+              { id: 'sent_pending', label: 'Enviados sin confirmar' },
+              { id: 'confirmed', label: 'Ya confirmaron' },
+              { id: 'pending', label: 'Sin confirmar' },
+            ] as const
+          ).map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => setRsvpFilter(r.id)}
+              className={`min-h-[34px] px-3 rounded-full text-xs font-bold border cursor-pointer ${
+                rsvpFilter === r.id
+                  ? r.id === 'sent_pending'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-[#5e9e88] text-white border-[#5e9e88]'
+                  : 'bg-white text-[#4e677d] border-sky-200'
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
+
+          {filteredInvitees.length > 0 && (
+            <button
+              type="button"
+              onClick={handleSelectAllVisible}
+              className="ml-auto min-h-[34px] px-3 rounded-full text-xs font-bold border border-sky-200 bg-sky-50/70 text-[#3d7fb4] hover:bg-sky-100 cursor-pointer"
+            >
+              {filteredInvitees.every((i) => selectedIds.includes(i.id))
+                ? 'Deseleccionar visibles'
+                : 'Seleccionar visibles para grupo'}
+            </button>
+          )}
         </div>
+
+        {selectedIds.length > 0 && (
+          <div className="p-4 rounded-2xl bg-sky-50/90 border border-sky-300 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-[#23394d]">
+                {selectedIds.length} invitado(s) seleccionado(s)
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowGroupBuilder((v) => !v)}
+                  className="btn-cloud-primary !min-h-[38px] text-xs !px-3.5"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>
+                    {showGroupBuilder
+                      ? 'Cerrar creador de grupo'
+                      : `Armar grupo nuevo con (${selectedIds.length})`}
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={moveTargetGroupId}
+                    onChange={(e) => setMoveTargetGroupId(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-sky-200 bg-white text-xs font-semibold text-[#23394d]"
+                  >
+                    <option value="">Sin grupo (Enlace general)</option>
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.groupName}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={movingSelected}
+                    onClick={handleMoveSelectedToGroup}
+                    className="btn-cloud-secondary !min-h-[38px] text-xs !px-3"
+                  >
+                    {movingSelected ? 'Moviendo...' : 'Mover a grupo'}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedIds([]);
+                    setShowGroupBuilder(false);
+                  }}
+                  className="text-xs font-bold text-[#4e677d] hover:text-rose-700 px-2 cursor-pointer"
+                >
+                  Limpiar
+                </button>
+              </div>
+            </div>
+
+            {showGroupBuilder && (
+              <form
+                onSubmit={handleCreateGroupFromSelected}
+                className="p-3.5 rounded-xl bg-white border border-sky-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+              >
+                <div>
+                  <label className="block text-[11px] font-bold text-[#23394d] mb-1">
+                    Nombre del nuevo grupo *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={builderGroupName}
+                    onChange={(e) => setBuilderGroupName(e.target.value)}
+                    placeholder="Ej: Familia Gómez o Equipo Ravens"
+                    className="cloud-input !min-h-[38px] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#23394d] mb-1">
+                    Mensaje personalizado (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={builderMessage}
+                    onChange={(e) => setBuilderMessage(e.target.value)}
+                    placeholder={`Por defecto: Con mucha ilusión invitamos a...`}
+                    className="cloud-input !min-h-[38px] text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex flex-wrap items-center gap-4 text-xs text-[#23394d] pt-1">
+                  <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={builderIsOpen}
+                      onChange={(e) => setBuilderIsOpen(e.target.checked)}
+                      className="w-4 h-4 accent-[#5a9fd4]"
+                    />
+                    <span>Grupo libre (máx. 2/registro)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={builderShowAttendees}
+                      onChange={(e) => setBuilderShowAttendees(e.target.checked)}
+                      className="w-4 h-4 accent-[#5a9fd4]"
+                    />
+                    <span>Mostrar asistentes entre sí</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={builderShowPools}
+                      onChange={(e) => setBuilderShowPools(e.target.checked)}
+                      className="w-4 h-4 accent-[#5e9e88]"
+                    />
+                    <span>Activar Vaquita Grupal</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={creatingBuilderGroup}
+                    className="ml-auto btn-cloud-primary !min-h-[38px] text-xs !px-4"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>
+                      {creatingBuilderGroup
+                        ? 'Creando...'
+                        : `Crear grupo (${selectedIds.length} personas)`}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
 
         {filteredInvitees.length === 0 ? (
           <p className="text-sm text-[#6c8499] py-4 text-center">
@@ -980,6 +1337,8 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
             {filteredInvitees.map((inv) => {
               const invGroup = inv.groupId ? groupMap.get(inv.groupId) ?? null : null;
               const statusMeta = STATUS_LABELS[inv.inviteStatus];
+              const rsvpMatch = rsvpMatchMap.get(inv.id);
+              const isSelected = selectedIds.includes(inv.id);
               const cardUrl = origin
                 ? buildCardDownloadUrl({
                     origin,
@@ -992,10 +1351,21 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
               return (
                 <div
                   key={inv.id}
-                  className="p-3.5 rounded-2xl bg-white/95 border border-sky-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  className={`p-3.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                    isSelected
+                      ? 'bg-sky-50/70 border-sky-300'
+                      : 'bg-white/95 border-sky-100'
+                  }`}
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectInvitee(inv.id)}
+                        aria-label={`Seleccionar a ${inv.fullName}`}
+                        className="w-4 h-4 accent-[#5a9fd4] cursor-pointer shrink-0"
+                      />
                       <span className="font-bold text-sm text-[#23394d]">
                         {inv.fullName}
                       </span>
@@ -1010,6 +1380,26 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                       >
                         {statusMeta.label}
                       </span>
+                      {rsvpMatch?.status === 'confirmed' && rsvpMatch.rsvp && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-[10px] font-bold text-emerald-800">
+                          ✓ Confirmó ({rsvpMatch.rsvp.adultsCount}A+{rsvpMatch.rsvp.childrenCount}N)
+                        </span>
+                      )}
+                      {rsvpMatch?.status === 'confirmed_by_family' && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                          ✓ Confirmado por {rsvpMatch.confirmedByFirstName || 'familiar'}
+                        </span>
+                      )}
+                      {rsvpMatch?.status === 'declined' && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-700">
+                          ✕ No asiste
+                        </span>
+                      )}
+                      {(!rsvpMatch || rsvpMatch.status === 'pending') && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[10px] font-semibold text-slate-600">
+                          ○ Sin confirmar
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#4e677d]">
@@ -1078,6 +1468,19 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                       <span>Abrir WhatsApp</span>
                     </a>
 
+                    {inv.inviteStatus === 'sent' && rsvpMatch?.status === 'pending' && (
+                      <a
+                        href={buildReminderWhatsappHref(inv, invGroup)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold transition-colors"
+                        title="Enviar recordatorio cálido 1 a 1 por WhatsApp"
+                      >
+                        <Send className="w-3 h-3 text-amber-700" />
+                        <span>Recordatorio WA</span>
+                      </a>
+                    )}
+
                     {cardUrl && (
                       <>
                         <a
@@ -1132,6 +1535,24 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {groupMembersWithoutPhone.length > 0 && (
+          <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200/80 text-xs text-[#4e677d] space-y-1.5">
+            <p className="font-bold text-[#23394d]">
+              Integrantes sin WhatsApp ({groupMembersWithoutPhone.length}) — cubiertos por su familiar en el grupo:
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {groupMembersWithoutPhone.map((item) => (
+                <span
+                  key={item.id}
+                  className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-[11px] font-semibold text-[#4e677d]"
+                >
+                  {item.name} · {item.groupName} (Sin WhatsApp)
+                </span>
+              ))}
+            </div>
           </div>
         )}
       </div>

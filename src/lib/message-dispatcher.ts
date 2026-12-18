@@ -54,6 +54,33 @@ export function buildPersonalizedInvitationMessage(params: {
   return lines.join('\n\n');
 }
 
+export function buildReminderWhatsappMessage(params: {
+  inviteeName: string;
+  group?: InvitationGroup | null;
+  settings: Pick<
+    EventSettings,
+    'babyName' | 'parentsNames' | 'eventDate' | 'eventTimeLabel' | 'locationName'
+  >;
+  inviteUrl: string;
+}): string {
+  const { inviteeName, settings, inviteUrl } = params;
+  const firstName = inviteeName.trim().split(/\s+/)[0] || inviteeName.trim();
+  const formattedDate = formatEventDate(settings.eventDate);
+  const whenText = formattedDate
+    ? [formattedDate, settings.eventTimeLabel].filter(Boolean).join(' · ')
+    : null;
+
+  const lines = [
+    `¡Hola ${firstName}! Te saludamos con mucho cariño ${settings.parentsNames} 💙☁️`,
+    `Estamos organizando los últimos detalles del Baby Shower de *${settings.babyName}* y nos encantaría saber si nos puedes acompañar para poder contar con tu puesto.`,
+    whenText ? `📅 *Cuándo:* ${whenText}` : '',
+    settings.locationName ? `📍 *Lugar:* ${settings.locationName}` : '',
+    `Cuando tengas un momentico, por favor confírmanos tu asistencia aquí: ${inviteUrl}`,
+  ].filter(Boolean);
+
+  return lines.join('\n\n');
+}
+
 export function buildCardDownloadUrl(params: {
   origin: string;
   groupSlug?: string | null;

@@ -16,12 +16,21 @@ import {
   getAdminDashboard,
   getBootstrapData,
   updateEventSettings,
+  updateGroup,
   updateInvitee,
 } from '@/lib/db';
-import { detectInviteeDuplicates } from '@/lib/family-dedup';
+import {
+  buildUnifiedAttendanceReport,
+  detectInviteeDuplicates,
+  matchInviteeToRsvp,
+  matchRsvpToInvitee,
+} from '@/lib/family-dedup';
 import { buildWhatsappUrl } from '@/lib/format';
-import { buildPersonalizedInvitationMessage } from '@/lib/message-dispatcher';
-import { groupInputSchema, inviteeInputSchema, normalizePhone } from '@/lib/validators';
+import {
+  buildPersonalizedInvitationMessage,
+  buildReminderWhatsappMessage,
+} from '@/lib/message-dispatcher';
+import { groupInputSchema, groupPatchSchema, inviteeInputSchema, normalizePhone } from '@/lib/validators';
 
 let mockAdminCookie: string | undefined;
 
@@ -476,5 +485,260 @@ describe('Grupos Libres, Privacidad Granular, Vaquitas Grupales, Lista Unificada
     expect(msg).toContain('Gabriel Eduardo');
     expect(msg).toContain('Casa Familiar — Bogotá');
     expect(msg).toContain('https://mi-evento.vercel.app/invitacion/amigos');
+  });
+
+  it('sincroniza bidireccionalmente Invitados <-> Grupos <-> Confirmaciones sin filtrar teléfonos al público', async () => {
+    // 1. Grupos -> Invitados: crear grupo con integrantes y teléfonos crea automáticamente contactos en invitees
+    const familyGroup = await createGroup(
+      groupInputSchema.parse({
+        slug: 'familia-gomez-sync',
+        groupName: 'Familia Gómez',
+        customMessage: 'Con alegría los esperamos en el baby shower.',
+        reservedSeats: 2,
+        isOpenGroup: false,
+        showGroupAttendees: true,
+        members: [
+          { name: 'Laura Gómez', role: 'adult', phone: '3104445566', familySide: 'mom' },
+          { name: 'Mateo Gómez', role: 'adult', phone: '3107778899', familySide: 'mom' },
+        ],
+      }),
+    );
+    expect(familyGroup.members).toHaveLength(2);
+    expect((familyGroup.members ?? []).every((m) => Boolean(m.inviteeId))).toBe(true);
+
+    let dashboard = await getAdminDashboard();
+    const lauraInv = dashboard.invitees.find((i) => i.fullName === 'Laura Gómez');
+    const mateoInv = dashboard.invitees.find((i) => i.fullName === 'Mateo Gómez');
+    expect(lauraInv?.groupId).toBe(familyGroup.id);
+    expect(lauraInv?.familySide).toBe('mom');
+    expect(mateoInv?.groupId).toBe(familyGroup.id);
+
+    // 2. Invitados -> Grupos: agregar un nuevo invitado asignado al grupo lo añade a group.members y sube reservedSeats
+    const abuelaInv = await createInvitee(
+      inviteeInputSchema.parse({
+        fullName: 'Abuela Rosa',
+        phone: '+573112223344',
+        familySide: 'mom',
+        groupId: familyGroup.id,
+      }),
+    );
+    dashboard = await getAdminDashboard();
+    const updatedFamilyGroup = dashboard.groups.find((g) => g.id === familyGroup.id)!;
+    const updatedMembers = updatedFamilyGroup.members ?? [];
+    expect(updatedMembers.some((m) => m.inviteeId === abuelaInv.id)).toBe(true);
+    expect(updatedFamilyGroup.reservedSeats).toBe(3);
+
+    // 3. Quitar un integrante al editar grupo desvincula su groupId sin borrar su contacto en invitees
+    await updateGroup(
+      familyGroup.id,
+      groupPatchSchema.parse({
+        members: updatedMembers.filter((m) => m.inviteeId !== mateoInv!.id),
+      }),
+    );
+    dashboard = await getAdminDashboard();
+    const mateoAfterUnlink = dashboard.invitees.find((i) => i.id === mateoInv!.id);
+    expect(mateoAfterUnlink).toBeTruthy();
+    expect(mateoAfterUnlink?.groupId).toBeNull();
+
+    // 4. Armar grupo libre desde inviteeIds seleccionados (simula Equipo Hockey)
+    const rav1 = await createInvitee(
+      inviteeInputSchema.parse({
+        fullName: 'Diego Ravens',
+        phone: '3159990001',
+        familySide: 'dad',
+      }),
+    );
+    const openRavens = await createGroup(
+      groupInputSchema.parse({
+        slug: 'hockey-ravens-sync',
+        groupName: 'Hockey Ravens',
+        customMessage: 'Nos vemos con el equipo.',
+        isOpenGroup: true,
+        maxSeatsPerRsvp: 2,
+        showGroupAttendees: true,
+        inviteeIds: [rav1.id, mateoInv!.id],
+      }),
+    );
+    expect(openRavens.members).toHaveLength(2);
+    expect(openRavens.reservedSeats).toBe(2);
+
+    // 5. Confirmación (RSVP) por Laura marca también a Abuela Rosa vía confirmedMemberIds y enlaza matchRsvpToInvitee
+    const abuelaMember = updatedMembers.find((m) => m.inviteeId === abuelaInv.id)!;
+    const lauraMember = updatedMembers.find((m) => m.inviteeId === lauraInv!.id)!;
+    const rsvpRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.9.0.1' },
+        body: JSON.stringify({
+          guestName: 'Laura Gómez',
+          guestPhone: '3104445566',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 0,
+          groupSlug: 'familia-gomez-sync',
+          selectedMemberIds: [lauraMember.id, abuelaMember.id],
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(rsvpRes.status).toBe(201);
+
+    dashboard = await getAdminDashboard();
+    const lauraMatch = matchInviteeToRsvp(lauraInv!, dashboard.groups, dashboard.rsvps);
+    const abuelaMatch = matchInviteeToRsvp(abuelaInv, dashboard.groups, dashboard.rsvps);
+    expect(lauraMatch.status).toBe('confirmed');
+    expect(lauraMatch.matchedVia).toBe('phone');
+    expect(abuelaMatch.status).toBe('confirmed_by_family');
+    expect(abuelaMatch.confirmedByFirstName).toBe('Laura');
+
+    const rsvpRecord = dashboard.rsvps.find((r) => r.guestName === 'Laura Gómez')!;
+    expect(matchRsvpToInvitee(rsvpRecord, dashboard.invitees, dashboard.groups)?.id).toBe(
+      lauraInv!.id,
+    );
+
+    // 6. Privacidad estricta: el endpoint público NUNCA filtra teléfonos ni inviteeId
+    const fixedPublic = await getBootstrapData('familia-gomez-sync');
+    const fixedJson = JSON.stringify(fixedPublic);
+    expect(fixedJson).not.toContain('3104445566');
+    expect(fixedJson).not.toContain('3112223344');
+    expect(fixedJson).not.toContain(lauraInv!.id);
+
+    const openPublic = await getBootstrapData('hockey-ravens-sync');
+    expect(openPublic.group?.members).toEqual([]);
+    const openJson = JSON.stringify(openPublic);
+    expect(openJson).not.toContain('3159990001');
+    expect(openJson).not.toContain('Diego Ravens');
+  });
+
+  it('garantiza unicidad de 1 grupo, recálculo hacia abajo de cupos, borrado total opcional, desglose persona a persona y recordatorios', async () => {
+    // 1. Crear Grupo A con 3 personas (3 cupos)
+    const groupA = await createGroup(
+      groupInputSchema.parse({
+        slug: 'grupo-a-exclusivo',
+        groupName: 'Familia A',
+        customMessage: 'Bienvenidos Familia A',
+        reservedSeats: 3,
+        isOpenGroup: false,
+        members: [
+          { name: 'Carlos A', role: 'adult', phone: '3201110001', familySide: 'dad' },
+          { name: 'Sofía A', role: 'adult', phone: '3201110002', familySide: 'dad' },
+          { name: 'Tía A', role: 'adult', phone: '3201110003', familySide: 'mom' },
+        ],
+      }),
+    );
+    expect(groupA.reservedSeats).toBe(3);
+
+    let dash = await getAdminDashboard();
+    const sofiaInv = dash.invitees.find((i) => i.fullName === 'Sofía A')!;
+    const tiaInv = dash.invitees.find((i) => i.fullName === 'Tía A')!;
+
+    // 2. Mover a Sofía A hacia Grupo B: debe salir automáticamente de Grupo A y bajar sus cupos de 3 a 2
+    const groupB = await createGroup(
+      groupInputSchema.parse({
+        slug: 'grupo-b-exclusivo',
+        groupName: 'Familia B',
+        customMessage: 'Bienvenidos Familia B',
+        reservedSeats: 1,
+        isOpenGroup: false,
+        inviteeIds: [sofiaInv.id],
+      }),
+    );
+    expect(groupB.members?.some((m) => m.inviteeId === sofiaInv.id)).toBe(true);
+
+    dash = await getAdminDashboard();
+    const groupAAfterMove = dash.groups.find((g) => g.id === groupA.id)!;
+    expect(groupAAfterMove.members?.some((m) => m.inviteeId === sofiaInv.id)).toBe(false);
+    expect(groupAAfterMove.reservedSeats).toBe(2);
+    expect(dash.invitees.find((i) => i.id === sofiaInv.id)?.groupId).toBe(groupB.id);
+
+    // 3. Quitar a Tía A con deleteRemovedInviteeIds: debe borrarla totalmente y bajar cupos de Grupo A de 2 a 1
+    await updateGroup(
+      groupA.id,
+      groupPatchSchema.parse({
+        members: (groupAAfterMove.members ?? []).filter((m) => m.inviteeId !== tiaInv.id),
+        deleteRemovedInviteeIds: [tiaInv.id],
+      }),
+    );
+    dash = await getAdminDashboard();
+    expect(dash.invitees.some((i) => i.id === tiaInv.id)).toBe(false);
+    expect(dash.groups.find((g) => g.id === groupA.id)?.reservedSeats).toBe(1);
+
+    // 4. RSVP con acompañante nombrado + niño sin nombre (en grupo de 3 cupos) + un RSVP nuevo por enlace sin invitación previa
+    const groupC = await createGroup(
+      groupInputSchema.parse({
+        slug: 'familia-desglose',
+        groupName: 'Familia Desglose',
+        customMessage: 'Bienvenidos',
+        reservedSeats: 3,
+        isOpenGroup: false,
+      }),
+    );
+    await updateInvitee(
+      dash.invitees.find((i) => i.phone === '3201110001')!.id,
+      { groupId: groupC.id },
+    );
+
+    const rsvp1 = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.10.0.1' },
+        body: JSON.stringify({
+          guestName: 'Carlos A',
+          guestPhone: '3201110001',
+          attending: true,
+          adultsCount: 2,
+          childrenCount: 1,
+          companionsNotes: 'Laura Pareja',
+          groupSlug: 'familia-desglose',
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(rsvp1.status).toBe(201);
+
+    const rsvpNew = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.10.0.2' },
+        body: JSON.stringify({
+          guestName: 'Invitado Sorpresa',
+          guestPhone: '3189990000',
+          attending: true,
+          adultsCount: 1,
+          childrenCount: 0,
+          giftMode: 'none',
+        }),
+      }),
+    );
+    expect(rsvpNew.status).toBe(201);
+
+    dash = await getAdminDashboard();
+    const report = buildUnifiedAttendanceReport(dash.invitees, dash.groups, dash.rsvps);
+
+    // Exactitud persona a persona: 3 (Carlos + Laura Pareja + Niño/a de Carlos) + 1 (Invitado Sorpresa) = 4
+    expect(report.confirmedPeopleRows).toHaveLength(4);
+    expect(report.confirmedPeopleRows.some((p) => p.name === 'Laura Pareja' && p.isCompanion)).toBe(true);
+    expect(report.confirmedPeopleRows.some((p) => p.name === 'Niño/a de Carlos' && p.role === 'child')).toBe(true);
+    expect(
+      report.rosterRows.some((r) => r.name === 'Invitado Sorpresa' && r.isNewViaLink),
+    ).toBe(true);
+
+    expect(report.sideSummary.dad.confirmedPeopleCount).toBe(3);
+    expect(report.sideSummary.newViaLinkConfirmed).toBe(1);
+
+    const reminder = buildReminderWhatsappMessage({
+      inviteeName: 'Sofía A',
+      settings: {
+        babyName: 'Gabriel Eduardo',
+        parentsNames: 'Germán & Diana',
+        eventDate: null,
+        eventTimeLabel: 'Por confirmar',
+        locationName: 'Casa',
+      },
+      inviteUrl: 'https://evento.vercel.app/invitacion/grupo-b-exclusivo',
+    });
+    expect(reminder).toContain('¡Hola Sofía!');
+    expect(reminder).toContain('Gabriel Eduardo');
+    expect(reminder).toContain('https://evento.vercel.app/invitacion/grupo-b-exclusivo');
   });
 });

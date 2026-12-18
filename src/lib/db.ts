@@ -4,7 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAdminPasswordConfig } from './auth';
-import { findServerGroupConflicts, normalizePersonName, normalizePhoneDigits } from './family-dedup';
+import {
+  findServerGroupConflicts,
+  namesLikelyMatch,
+  normalizePersonName,
+  normalizePhoneDigits,
+} from './family-dedup';
 import { formatCop } from './format';
 import { sanitizeBootstrapForPublic } from './sanitize';
 import type {
@@ -26,20 +31,21 @@ import type {
   PublicBootstrapPayload,
   PublicGroupPool,
 } from './types';
-import type {
-  AdminGroupPoolPatchInput,
-  AdminRsvpPatchInput,
-  GiftInput,
-  GiftPatchInput,
-  GroupInput,
-  GroupMemberInput,
-  GroupPatchInput,
-  GroupPoolActionInput,
-  InviteeBulkImportInput,
-  InviteeInput,
-  InviteePatchInput,
-  RsvpSubmissionInput,
-  SettingsPatchInput,
+import {
+  normalizePhone,
+  type AdminGroupPoolPatchInput,
+  type AdminRsvpPatchInput,
+  type GiftInput,
+  type GiftPatchInput,
+  type GroupInput,
+  type GroupMemberInput,
+  type GroupPatchInput,
+  type GroupPoolActionInput,
+  type InviteeBulkImportInput,
+  type InviteeInput,
+  type InviteePatchInput,
+  type RsvpSubmissionInput,
+  type SettingsPatchInput,
 } from './validators';
 
 export class ApiError extends Error {
@@ -732,6 +738,13 @@ function mapSettingsFromDb(row: Record<string, unknown>): EventSettings {
   };
 }
 
+function normalizeOptionalFamilySide(raw: unknown): FamilySide | undefined {
+  if (raw === 'dad' || raw === 'mom' || raw === 'both' || raw === 'unspecified') {
+    return raw;
+  }
+  return undefined;
+}
+
 function normalizeGroupMembers(raw: unknown): GroupMember[] {
   if (!Array.isArray(raw)) return [];
   const seenIds = new Set<string>();
@@ -745,7 +758,19 @@ function normalizeGroupMembers(raw: unknown): GroupMember[] {
     const id = seenIds.has(rawId) ? crypto.randomUUID() : rawId;
     seenIds.add(id);
     const role = obj.role === 'child' ? 'child' : 'adult';
-    result.push({ id, name, role });
+    const rawPhone = typeof obj.phone === 'string' ? normalizePhone(obj.phone) : '';
+    const phone = /^\+?\d{7,15}$/.test(rawPhone) ? rawPhone : null;
+    const familySide = normalizeOptionalFamilySide(obj.familySide);
+    const inviteeId =
+      typeof obj.inviteeId === 'string' && obj.inviteeId.trim() ? obj.inviteeId.trim() : null;
+    result.push({
+      id,
+      name,
+      role,
+      ...(phone ? { phone } : {}),
+      ...(familySide ? { familySide } : {}),
+      ...(inviteeId ? { inviteeId } : {}),
+    });
   }
   return result;
 }
@@ -757,12 +782,125 @@ function normalizeMemberInputs(members: GroupMemberInput[] | undefined): GroupMe
     const baseId = m.id?.trim() || crypto.randomUUID();
     const id = seenIds.has(baseId) ? crypto.randomUUID() : baseId;
     seenIds.add(id);
+    const rawPhone = typeof m.phone === 'string' ? normalizePhone(m.phone) : '';
+    const phone = /^\+?\d{7,15}$/.test(rawPhone) ? rawPhone : null;
+    const familySide = normalizeOptionalFamilySide(m.familySide);
+    const inviteeId = m.inviteeId?.trim() || null;
     return {
       id,
       name: m.name,
       role: m.role === 'child' ? 'child' : 'adult',
+      ...(phone ? { phone } : {}),
+      ...(familySide ? { familySide } : {}),
+      ...(inviteeId ? { inviteeId } : {}),
     };
   });
+}
+
+function mergeInviteesIntoMembers(
+  baseMembers: GroupMember[],
+  selectedInvitees: InviteeRecord[],
+): GroupMember[] {
+  const next = baseMembers.map((m) => ({ ...m }));
+  for (const inv of selectedInvitees) {
+    const invDigits = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
+    const existingIdx = next.findIndex(
+      (m) =>
+        m.inviteeId === inv.id ||
+        (invDigits.length >= 7 &&
+          m.phone &&
+          normalizePhoneDigits(m.phone) === invDigits),
+    );
+    if (existingIdx !== -1) {
+      next[existingIdx] = {
+        ...next[existingIdx],
+        name: next[existingIdx].name || inv.fullName,
+        phone: next[existingIdx].phone || inv.phone,
+        familySide: next[existingIdx].familySide ?? inv.familySide,
+        inviteeId: inv.id,
+      };
+    } else {
+      next.push({
+        id: crypto.randomUUID(),
+        name: inv.fullName,
+        role: 'adult',
+        phone: inv.phone,
+        familySide: inv.familySide,
+        inviteeId: inv.id,
+      });
+    }
+  }
+  return next;
+}
+
+function syncInviteesIntoGroupMembers(
+  group: InvitationGroup,
+  addedOrUpdated: InviteeRecord[],
+): InvitationGroup {
+  let members = (group.members ?? []).map((m) => ({ ...m }));
+  for (const inv of addedOrUpdated) {
+    const invDigits = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
+    let idx = members.findIndex(
+      (m) =>
+        m.inviteeId === inv.id ||
+        (invDigits.length >= 7 &&
+          m.phone &&
+          normalizePhoneDigits(m.phone) === invDigits),
+    );
+    if (idx === -1) {
+      idx = members.findIndex(
+        (m) => !m.inviteeId && !m.phone && namesLikelyMatch(m.name, inv.fullName),
+      );
+    }
+    if (idx !== -1) {
+      members[idx] = {
+        ...members[idx],
+        name: inv.fullName,
+        phone: inv.phone,
+        familySide: inv.familySide,
+        inviteeId: inv.id,
+      };
+    } else {
+      members = [
+        ...members,
+        {
+          id: crypto.randomUUID(),
+          name: inv.fullName,
+          role: 'adult',
+          phone: inv.phone,
+          familySide: inv.familySide,
+          inviteeId: inv.id,
+        },
+      ];
+    }
+  }
+  const nextSeats = group.isOpenGroup
+    ? group.reservedSeats
+    : Math.max(group.reservedSeats, members.length);
+  return {
+    ...group,
+    members,
+    reservedSeats: nextSeats,
+  };
+}
+
+function removeInviteeFromGroupMembers(
+  group: InvitationGroup,
+  inviteeId: string,
+): InvitationGroup | null {
+  const prev = group.members ?? [];
+  const filtered = prev.filter((m) => m.inviteeId !== inviteeId);
+  if (filtered.length === prev.length) return null;
+  const nextSeats = group.isOpenGroup
+    ? group.reservedSeats
+    : filtered.length > 0
+      ? filtered.length
+      : Math.max(1, group.reservedSeats - 1);
+  return {
+    ...group,
+    members: filtered,
+    reservedSeats: nextSeats,
+  };
 }
 
 function normalizeStringArray(raw: unknown): string[] {
@@ -2051,15 +2189,319 @@ export async function updateEventSettings(patch: SettingsPatchInput): Promise<Ev
   return mapped;
 }
 
+function applyGroupMembersToInviteeList(
+  groupId: string,
+  members: GroupMember[],
+  previousMembers: GroupMember[],
+  invitees: InviteeRecord[],
+  now: string,
+  deleteRemovedInviteeIds: string[] = [],
+): {
+  nextMembers: GroupMember[];
+  nextInvitees: InviteeRecord[];
+  movedOutFromGroups: Array<{ groupId: string; inviteeId: string }>;
+} {
+  let nextInvitees = invitees.map((inv) => ({ ...inv }));
+  const nextMembers = members.map((m) => ({ ...m }));
+  const movedOutFromGroups: Array<{ groupId: string; inviteeId: string }> = [];
+
+  for (let i = 0; i < nextMembers.length; i += 1) {
+    const m = nextMembers[i];
+    const mDigits = m.phone ? normalizePhoneDigits(m.phone) : '';
+
+    if (m.inviteeId) {
+      const idx = nextInvitees.findIndex((inv) => inv.id === m.inviteeId);
+      if (idx !== -1) {
+        const cur = nextInvitees[idx];
+        if (cur.groupId && cur.groupId !== groupId) {
+          movedOutFromGroups.push({ groupId: cur.groupId, inviteeId: cur.id });
+        }
+        const nextPhone = m.phone && mDigits.length >= 7 ? m.phone : cur.phone;
+        nextInvitees[idx] = {
+          ...cur,
+          groupId,
+          phone: nextPhone,
+          phoneNormalized: normalizePhoneDigits(nextPhone),
+          familySide: m.familySide ?? cur.familySide,
+        };
+        if (!nextMembers[i].phone && cur.phone) {
+          nextMembers[i] = { ...nextMembers[i], phone: cur.phone };
+        }
+        if (!nextMembers[i].familySide) {
+          nextMembers[i] = { ...nextMembers[i], familySide: nextInvitees[idx].familySide };
+        }
+        continue;
+      }
+    }
+
+    if (mDigits.length >= 7 && m.phone) {
+      const idx = nextInvitees.findIndex(
+        (inv) => normalizePhoneDigits(inv.phoneNormalized || inv.phone) === mDigits,
+      );
+      if (idx !== -1) {
+        const cur = nextInvitees[idx];
+        if (cur.groupId && cur.groupId !== groupId) {
+          movedOutFromGroups.push({ groupId: cur.groupId, inviteeId: cur.id });
+        }
+        const nextSide =
+          cur.familySide === 'unspecified' && m.familySide ? m.familySide : cur.familySide;
+        nextInvitees[idx] = {
+          ...cur,
+          groupId,
+          familySide: nextSide,
+        };
+        nextMembers[i] = {
+          ...nextMembers[i],
+          inviteeId: cur.id,
+          familySide: nextMembers[i].familySide ?? nextSide,
+        };
+      } else {
+        const createdInvitee: InviteeRecord = {
+          id: crypto.randomUUID(),
+          fullName: m.name,
+          phone: m.phone,
+          phoneNormalized: mDigits,
+          familySide: m.familySide ?? 'unspecified',
+          groupId,
+          assignedSeats: null,
+          inviteStatus: 'draft',
+          lastSentAt: null,
+          dismissedDuplicateOf: null,
+          notes: null,
+          createdAt: now,
+        };
+        nextInvitees.unshift(createdInvitee);
+        nextMembers[i] = {
+          ...nextMembers[i],
+          inviteeId: createdInvitee.id,
+          familySide: createdInvitee.familySide,
+        };
+      }
+    }
+  }
+
+  const keptInviteeIds = new Set(
+    nextMembers.map((m) => m.inviteeId).filter((v): v is string => Boolean(v)),
+  );
+  const deleteSet = new Set(deleteRemovedInviteeIds);
+  const removedToDelete = new Set<string>();
+
+  for (const prev of previousMembers) {
+    if (prev.inviteeId && !keptInviteeIds.has(prev.inviteeId)) {
+      if (deleteSet.has(prev.inviteeId)) {
+        removedToDelete.add(prev.inviteeId);
+      } else {
+        const idx = nextInvitees.findIndex(
+          (inv) => inv.id === prev.inviteeId && inv.groupId === groupId,
+        );
+        if (idx !== -1) {
+          nextInvitees[idx] = { ...nextInvitees[idx], groupId: null };
+        }
+      }
+    }
+  }
+
+  if (removedToDelete.size > 0) {
+    nextInvitees = nextInvitees.filter((inv) => !removedToDelete.has(inv.id));
+  }
+
+  return { nextMembers, nextInvitees, movedOutFromGroups };
+}
+
+async function syncGroupMembersToSupabaseInvitees(
+  supabase: SupabaseClient,
+  groupId: string,
+  members: GroupMember[],
+  previousMembers: GroupMember[],
+  deleteRemovedInviteeIds: string[] = [],
+): Promise<GroupMember[]> {
+  const nextMembers = members.map((m) => ({ ...m }));
+  let membersChanged = false;
+  const movedOutFromGroups: Array<{ groupId: string; inviteeId: string }> = [];
+
+  const { data: existingRows, error: listErr } = await supabase
+    .from('invitees')
+    .select('*');
+  if (listErr) {
+    if (isMissingTableOrColumnError(listErr)) return nextMembers;
+    throw new Error(listErr.message);
+  }
+  const existing = (existingRows || []).map(mapInviteeFromDb);
+
+  for (let i = 0; i < nextMembers.length; i += 1) {
+    const m = nextMembers[i];
+    const mDigits = m.phone ? normalizePhoneDigits(m.phone) : '';
+
+    if (m.inviteeId) {
+      const cur = existing.find((inv) => inv.id === m.inviteeId);
+      if (cur) {
+        if (cur.groupId && cur.groupId !== groupId) {
+          movedOutFromGroups.push({ groupId: cur.groupId, inviteeId: cur.id });
+        }
+        const patch: Record<string, unknown> = {};
+        if (cur.groupId !== groupId) patch.group_id = groupId;
+        if (m.phone && mDigits.length >= 7 && m.phone !== cur.phone) {
+          patch.phone = m.phone;
+          patch.phone_normalized = mDigits;
+        }
+        if (m.familySide && m.familySide !== cur.familySide) {
+          patch.family_side = m.familySide;
+        }
+        if (Object.keys(patch).length > 0) {
+          await supabase.from('invitees').update(patch).eq('id', cur.id);
+        }
+        if (!m.phone && cur.phone) {
+          nextMembers[i] = { ...nextMembers[i], phone: cur.phone };
+          membersChanged = true;
+        }
+        if (!m.familySide) {
+          nextMembers[i] = { ...nextMembers[i], familySide: cur.familySide };
+          membersChanged = true;
+        }
+        continue;
+      }
+    }
+
+    if (mDigits.length >= 7 && m.phone) {
+      const matched = existing.find(
+        (inv) => normalizePhoneDigits(inv.phoneNormalized || inv.phone) === mDigits,
+      );
+      if (matched) {
+        if (matched.groupId && matched.groupId !== groupId) {
+          movedOutFromGroups.push({ groupId: matched.groupId, inviteeId: matched.id });
+        }
+        const nextSide =
+          matched.familySide === 'unspecified' && m.familySide
+            ? m.familySide
+            : matched.familySide;
+        await supabase
+          .from('invitees')
+          .update({ group_id: groupId, family_side: nextSide })
+          .eq('id', matched.id);
+        nextMembers[i] = {
+          ...nextMembers[i],
+          inviteeId: matched.id,
+          familySide: nextMembers[i].familySide ?? nextSide,
+        };
+        membersChanged = true;
+      } else {
+        const { data: insData, error: insErr } = await supabase
+          .from('invitees')
+          .insert({
+            full_name: m.name,
+            phone: m.phone,
+            phone_normalized: mDigits,
+            family_side: m.familySide ?? 'unspecified',
+            group_id: groupId,
+            assigned_seats: null,
+            notes: null,
+          })
+          .select('*')
+          .single();
+        if (!insErr && insData) {
+          const created = mapInviteeFromDb(insData);
+          existing.push(created);
+          nextMembers[i] = {
+            ...nextMembers[i],
+            inviteeId: created.id,
+            familySide: created.familySide,
+          };
+          membersChanged = true;
+        }
+      }
+    }
+  }
+
+  for (const moved of movedOutFromGroups) {
+    await syncInviteesWithSupabaseGroup(supabase, moved.groupId, {
+      removeInviteeId: moved.inviteeId,
+    });
+  }
+
+  const keptInviteeIds = new Set(
+    nextMembers.map((m) => m.inviteeId).filter((v): v is string => Boolean(v)),
+  );
+  const removedInviteeIds = previousMembers
+    .map((m) => m.inviteeId)
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .filter((v) => !keptInviteeIds.has(v));
+
+  if (removedInviteeIds.length > 0) {
+    const deleteSet = new Set(deleteRemovedInviteeIds);
+    const toDelete = removedInviteeIds.filter((rid) => deleteSet.has(rid));
+    const toUnlink = removedInviteeIds.filter((rid) => !deleteSet.has(rid));
+
+    if (toDelete.length > 0) {
+      await supabase.from('invitees').delete().in('id', toDelete);
+    }
+    if (toUnlink.length > 0) {
+      await supabase
+        .from('invitees')
+        .update({ group_id: null })
+        .in('id', toUnlink)
+        .eq('group_id', groupId);
+    }
+  }
+
+  if (membersChanged) {
+    await supabase
+      .from('invitation_groups')
+      .update({ members: nextMembers })
+      .eq('id', groupId);
+  }
+
+  return nextMembers;
+}
+
+async function syncInviteesWithSupabaseGroup(
+  supabase: SupabaseClient,
+  groupId: string,
+  options: { upsertInvitees?: InviteeRecord[]; removeInviteeId?: string },
+): Promise<void> {
+  const { data: groupRow, error: fetchErr } = await supabase
+    .from('invitation_groups')
+    .select('*')
+    .eq('id', groupId)
+    .maybeSingle();
+  if (fetchErr || !groupRow) return;
+
+  let group = mapGroupFromDb(groupRow);
+  let changed = false;
+
+  if (options.removeInviteeId) {
+    const cleaned = removeInviteeFromGroupMembers(group, options.removeInviteeId);
+    if (cleaned) {
+      group = cleaned;
+      changed = true;
+    }
+  }
+
+  if (options.upsertInvitees && options.upsertInvitees.length > 0) {
+    group = syncInviteesIntoGroupMembers(group, options.upsertInvitees);
+    changed = true;
+  }
+
+  if (!changed) return;
+
+  const { error: updErr } = await supabase
+    .from('invitation_groups')
+    .update({
+      members: group.members,
+      reserved_seats: group.reservedSeats,
+    })
+    .eq('id', groupId);
+  if (updErr && isMissingColumnError(updErr)) {
+    return;
+  }
+}
+
 export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
-  const normalizedMembers = normalizeMemberInputs(input.members);
+  const baseMembers = normalizeMemberInputs(input.members);
   const isOpenGroup = Boolean(input.isOpenGroup);
   const maxSeatsPerRsvp = Math.max(1, input.maxSeatsPerRsvp ?? 2);
   const showGroupAttendees = Boolean(input.showGroupAttendees);
   const showGroupGiftActivity = Boolean(input.showGroupGiftActivity);
-  const effectiveSeats = isOpenGroup
-    ? Math.max(1, input.reservedSeats ?? 2)
-    : Math.max(input.reservedSeats ?? 2, normalizedMembers.length);
+  const now = new Date().toISOString();
 
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
@@ -2067,8 +2509,35 @@ export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
       if (state.groups.some((g) => g.slug === input.slug)) {
         throw new ApiError('Ya existe un grupo con ese identificador (slug).', 409);
       }
+
+      const selectedInvitees =
+        input.inviteeIds && input.inviteeIds.length > 0
+          ? state.invitees.filter((inv) => input.inviteeIds!.includes(inv.id))
+          : [];
+      const mergedMembers = mergeInviteesIntoMembers(baseMembers, selectedInvitees);
+      const effectiveSeats = isOpenGroup
+        ? Math.max(1, input.reservedSeats ?? 2)
+        : Math.max(input.reservedSeats ?? 2, mergedMembers.length);
+
+      const groupId = crypto.randomUUID();
+      const { nextMembers, nextInvitees, movedOutFromGroups } = applyGroupMembersToInviteeList(
+        groupId,
+        mergedMembers,
+        [],
+        state.invitees,
+        now,
+      );
+
+      for (const moved of movedOutFromGroups) {
+        const oldIdx = state.groups.findIndex((g) => g.id === moved.groupId);
+        if (oldIdx !== -1) {
+          const cleaned = removeInviteeFromGroupMembers(state.groups[oldIdx], moved.inviteeId);
+          if (cleaned) state.groups[oldIdx] = cleaned;
+        }
+      }
+
       const created: InvitationGroup = {
-        id: crypto.randomUUID(),
+        id: groupId,
         slug: input.slug,
         groupName: input.groupName,
         customMessage: input.customMessage,
@@ -2077,16 +2546,35 @@ export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
         maxSeatsPerRsvp,
         showGroupAttendees,
         showGroupGiftActivity,
-        members: normalizedMembers,
-        createdAt: new Date().toISOString(),
+        members: nextMembers,
+        createdAt: now,
       };
       state.groups.unshift(created);
+      state.invitees = nextInvitees;
       await writeLocalState(state);
       return created;
     });
   }
 
   const supabase = getSupabaseAdmin();
+  let mergedMembers = baseMembers;
+  if (input.inviteeIds && input.inviteeIds.length > 0) {
+    const { data: invRows } = await supabase
+      .from('invitees')
+      .select('*')
+      .in('id', input.inviteeIds);
+    if (invRows && invRows.length > 0) {
+      mergedMembers = mergeInviteesIntoMembers(
+        mergedMembers,
+        invRows.map(mapInviteeFromDb),
+      );
+    }
+  }
+
+  const effectiveSeats = isOpenGroup
+    ? Math.max(1, input.reservedSeats ?? 2)
+    : Math.max(input.reservedSeats ?? 2, mergedMembers.length);
+
   const baseRow = {
     slug: input.slug,
     group_name: input.groupName,
@@ -2098,7 +2586,7 @@ export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
     .from('invitation_groups')
     .insert({
       ...baseRow,
-      members: normalizedMembers,
+      members: mergedMembers,
       is_open_group: isOpenGroup,
       max_seats_per_rsvp: maxSeatsPerRsvp,
       show_group_attendees: showGroupAttendees,
@@ -2123,7 +2611,14 @@ export async function createGroup(input: GroupInput): Promise<InvitationGroup> {
     }
     throw new Error(error.message);
   }
-  return mapGroupFromDb(data);
+  const createdGroup = mapGroupFromDb(data);
+  const syncedMembers = await syncGroupMembersToSupabaseInvitees(
+    supabase,
+    createdGroup.id,
+    mergedMembers,
+    [],
+  );
+  return { ...createdGroup, members: syncedMembers };
 }
 
 export async function updateGroup(
@@ -2132,6 +2627,7 @@ export async function updateGroup(
 ): Promise<InvitationGroup> {
   const normalizedMembers =
     patch.members !== undefined ? normalizeMemberInputs(patch.members) : undefined;
+  const now = new Date().toISOString();
 
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
@@ -2139,11 +2635,44 @@ export async function updateGroup(
       const idx = state.groups.findIndex((g) => g.id === id);
       if (idx === -1) throw new ApiError('Grupo no encontrado.', 404);
       const current = state.groups[idx];
-      const nextMembers = normalizedMembers ?? current.members ?? [];
+      const previousMembers = current.members ?? [];
+      let mergedMembers = normalizedMembers ?? previousMembers;
+      if (patch.inviteeIds && patch.inviteeIds.length > 0) {
+        const selected = state.invitees.filter((inv) =>
+          patch.inviteeIds!.includes(inv.id),
+        );
+        mergedMembers = mergeInviteesIntoMembers(mergedMembers, selected);
+      }
+
+      const shouldSyncMembers =
+        normalizedMembers !== undefined || (patch.inviteeIds && patch.inviteeIds.length > 0);
+      const synced = shouldSyncMembers
+        ? applyGroupMembersToInviteeList(
+            id,
+            mergedMembers,
+            normalizedMembers !== undefined ? previousMembers : mergedMembers,
+            state.invitees,
+            now,
+            patch.deleteRemovedInviteeIds ?? [],
+          )
+        : { nextMembers: mergedMembers, nextInvitees: state.invitees, movedOutFromGroups: [] };
+
+      for (const moved of synced.movedOutFromGroups) {
+        const oldIdx = state.groups.findIndex((g) => g.id === moved.groupId);
+        if (oldIdx !== -1 && oldIdx !== idx) {
+          const cleaned = removeInviteeFromGroupMembers(state.groups[oldIdx], moved.inviteeId);
+          if (cleaned) state.groups[oldIdx] = cleaned;
+        }
+      }
+
       const nextOpen = patch.isOpenGroup ?? current.isOpenGroup;
       const nextSeats = nextOpen
         ? Math.max(1, patch.reservedSeats ?? current.reservedSeats)
-        : Math.max(patch.reservedSeats ?? current.reservedSeats, nextMembers.length);
+        : shouldSyncMembers && synced.nextMembers.length > 0
+          ? patch.reservedSeats !== undefined
+            ? Math.max(patch.reservedSeats, synced.nextMembers.length)
+            : synced.nextMembers.length
+          : Math.max(patch.reservedSeats ?? current.reservedSeats, synced.nextMembers.length);
       const updated: InvitationGroup = {
         ...current,
         groupName: patch.groupName ?? current.groupName,
@@ -2154,9 +2683,10 @@ export async function updateGroup(
         showGroupAttendees: patch.showGroupAttendees ?? current.showGroupAttendees ?? false,
         showGroupGiftActivity:
           patch.showGroupGiftActivity ?? current.showGroupGiftActivity ?? false,
-        members: nextMembers,
+        members: synced.nextMembers,
       };
       state.groups[idx] = updated;
+      state.invitees = synced.nextInvitees;
       await writeLocalState(state);
       return updated;
     });
@@ -2172,17 +2702,33 @@ export async function updateGroup(
   if (fetchErr) throw new Error(fetchErr.message);
   if (!currentRow) throw new ApiError('Grupo no encontrado.', 404);
   const currentGroup = mapGroupFromDb(currentRow);
+  const previousMembers = currentGroup.members ?? [];
 
-  const nextMembers = normalizedMembers ?? currentGroup.members ?? [];
+  let nextMembers = normalizedMembers ?? previousMembers;
+  if (patch.inviteeIds && patch.inviteeIds.length > 0) {
+    const { data: invRows } = await supabase
+      .from('invitees')
+      .select('*')
+      .in('id', patch.inviteeIds);
+    if (invRows && invRows.length > 0) {
+      nextMembers = mergeInviteesIntoMembers(nextMembers, invRows.map(mapInviteeFromDb));
+    }
+  }
+
+  const shouldWriteMembers =
+    normalizedMembers !== undefined || (patch.inviteeIds && patch.inviteeIds.length > 0);
   const nextOpen = patch.isOpenGroup ?? currentGroup.isOpenGroup;
   const nextSeats = nextOpen
     ? Math.max(1, patch.reservedSeats ?? currentGroup.reservedSeats)
-    : Math.max(patch.reservedSeats ?? currentGroup.reservedSeats, nextMembers.length);
-
+    : shouldWriteMembers && nextMembers.length > 0
+      ? patch.reservedSeats !== undefined
+        ? Math.max(patch.reservedSeats, nextMembers.length)
+        : nextMembers.length
+      : Math.max(patch.reservedSeats ?? currentGroup.reservedSeats, nextMembers.length);
   const dbPatch: Record<string, unknown> = {};
   if (patch.groupName !== undefined) dbPatch.group_name = patch.groupName;
   if (patch.customMessage !== undefined) dbPatch.custom_message = patch.customMessage;
-  if (patch.reservedSeats !== undefined || normalizedMembers !== undefined) {
+  if (patch.reservedSeats !== undefined || shouldWriteMembers) {
     dbPatch.reserved_seats = nextSeats;
   }
   if (patch.isOpenGroup !== undefined) dbPatch.is_open_group = patch.isOpenGroup;
@@ -2195,7 +2741,7 @@ export async function updateGroup(
   if (patch.showGroupGiftActivity !== undefined) {
     dbPatch.show_group_gift_activity = patch.showGroupGiftActivity;
   }
-  if (normalizedMembers !== undefined) {
+  if (shouldWriteMembers) {
     dbPatch.members = nextMembers;
   }
 
@@ -2225,7 +2771,19 @@ export async function updateGroup(
 
   if (error) throw new Error(error.message);
   if (!data) throw new ApiError('Grupo no encontrado.', 404);
-  return mapGroupFromDb(data);
+  const updatedGroup = mapGroupFromDb(data);
+
+  if (shouldWriteMembers) {
+    const syncedMembers = await syncGroupMembersToSupabaseInvitees(
+      supabase,
+      id,
+      nextMembers,
+      normalizedMembers !== undefined ? previousMembers : nextMembers,
+      patch.deleteRemovedInviteeIds ?? [],
+    );
+    return { ...updatedGroup, members: syncedMembers };
+  }
+  return updatedGroup;
 }
 
 export async function deleteGroup(id: string): Promise<void> {
@@ -2233,6 +2791,9 @@ export async function deleteGroup(id: string): Promise<void> {
     return withLocalLock(async () => {
       const state = await readLocalState();
       state.groups = state.groups.filter((g) => g.id !== id);
+      state.invitees = state.invitees.map((inv) =>
+        inv.groupId === id ? { ...inv, groupId: null } : inv,
+      );
       await writeLocalState(state);
     });
   }
@@ -2273,6 +2834,12 @@ export async function createInvitee(input: InviteeInput): Promise<InviteeRecord>
         createdAt: now,
       };
       state.invitees.unshift(created);
+      if (created.groupId) {
+        const gIdx = state.groups.findIndex((g) => g.id === created.groupId);
+        if (gIdx !== -1) {
+          state.groups[gIdx] = syncInviteesIntoGroupMembers(state.groups[gIdx], [created]);
+        }
+      }
       await writeLocalState(state);
       return created;
     });
@@ -2311,7 +2878,13 @@ export async function createInvitee(input: InviteeInput): Promise<InviteeRecord>
       500,
     );
   }
-  return mapInviteeFromDb(data);
+  const created = mapInviteeFromDb(data);
+  if (created.groupId) {
+    await syncInviteesWithSupabaseGroup(supabase, created.groupId, {
+      upsertInvitees: [created],
+    });
+  }
+  return created;
 }
 
 function parseBulkInviteeLines(
@@ -2424,6 +2997,12 @@ export async function bulkCreateInvitees(input: InviteeBulkImportInput): Promise
         createdAt: now,
       }));
       state.invitees = [...created, ...state.invitees];
+      if (input.defaultGroupId) {
+        const gIdx = state.groups.findIndex((g) => g.id === input.defaultGroupId);
+        if (gIdx !== -1) {
+          state.groups[gIdx] = syncInviteesIntoGroupMembers(state.groups[gIdx], created);
+        }
+      }
       await writeLocalState(state);
       return {
         created,
@@ -2466,8 +3045,15 @@ export async function bulkCreateInvitees(input: InviteeBulkImportInput): Promise
     );
   }
 
+  const created = (data || []).map(mapInviteeFromDb);
+  if (input.defaultGroupId && created.length > 0) {
+    await syncInviteesWithSupabaseGroup(supabase, input.defaultGroupId, {
+      upsertInvitees: created,
+    });
+  }
+
   return {
-    created: (data || []).map(mapInviteeFromDb),
+    created,
     skippedCount: Math.max(
       0,
       input.rawText.split(/\r?\n/).filter((l) => l.trim()).length - entries.length,
@@ -2509,12 +3095,34 @@ export async function updateInvitee(
         notes: patch.notes !== undefined ? patch.notes : current.notes,
       };
       state.invitees[idx] = updated;
+
+      if (current.groupId && current.groupId !== updated.groupId) {
+        const oldIdx = state.groups.findIndex((g) => g.id === current.groupId);
+        if (oldIdx !== -1) {
+          const cleaned = removeInviteeFromGroupMembers(state.groups[oldIdx], updated.id);
+          if (cleaned) state.groups[oldIdx] = cleaned;
+        }
+      }
+      if (updated.groupId) {
+        const newIdx = state.groups.findIndex((g) => g.id === updated.groupId);
+        if (newIdx !== -1) {
+          state.groups[newIdx] = syncInviteesIntoGroupMembers(state.groups[newIdx], [updated]);
+        }
+      }
+
       await writeLocalState(state);
       return updated;
     });
   }
 
   const supabase = getSupabaseAdmin();
+  const { data: existingRow } = await supabase
+    .from('invitees')
+    .select('id,group_id')
+    .eq('id', id)
+    .maybeSingle();
+  const previousGroupId = existingRow?.group_id ? String(existingRow.group_id) : null;
+
   const dbPatch: Record<string, unknown> = {};
   if (patch.fullName !== undefined) dbPatch.full_name = patch.fullName;
   if (patch.phone !== undefined) {
@@ -2544,21 +3152,55 @@ export async function updateInvitee(
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new ApiError('Invitado no encontrado.', 404);
-  return mapInviteeFromDb(data);
+  const updated = mapInviteeFromDb(data);
+
+  if (previousGroupId && previousGroupId !== updated.groupId) {
+    await syncInviteesWithSupabaseGroup(supabase, previousGroupId, {
+      removeInviteeId: updated.id,
+    });
+  }
+  if (updated.groupId) {
+    await syncInviteesWithSupabaseGroup(supabase, updated.groupId, {
+      upsertInvitees: [updated],
+    });
+  }
+
+  return updated;
 }
 
 export async function deleteInvitee(id: string): Promise<void> {
   if (!isSupabaseConfigured()) {
     return withLocalLock(async () => {
       const state = await readLocalState();
+      const target = state.invitees.find((i) => i.id === id);
       state.invitees = state.invitees.filter((i) => i.id !== id);
+      if (target?.groupId) {
+        const gIdx = state.groups.findIndex((g) => g.id === target.groupId);
+        if (gIdx !== -1) {
+          const cleaned = removeInviteeFromGroupMembers(state.groups[gIdx], id);
+          if (cleaned) state.groups[gIdx] = cleaned;
+        }
+      }
       await writeLocalState(state);
     });
   }
 
   const supabase = getSupabaseAdmin();
+  const { data: targetRow } = await supabase
+    .from('invitees')
+    .select('id,group_id')
+    .eq('id', id)
+    .maybeSingle();
+  const prevGroupId = targetRow?.group_id ? String(targetRow.group_id) : null;
+
   const { error } = await supabase.from('invitees').delete().eq('id', id);
   if (error) throw new Error(error.message);
+
+  if (prevGroupId) {
+    await syncInviteesWithSupabaseGroup(supabase, prevGroupId, {
+      removeInviteeId: id,
+    });
+  }
 }
 
 // ============================================================================

@@ -48,6 +48,7 @@ import {
   ToyRockingHorseIcon,
   ToyStackingRingsIcon,
 } from './BabyToyIcons';
+import { CalendarEventCard } from './CalendarEventCard';
 import { GroupPoolSection } from './GroupPoolSection';
 import { SandPaintedGiftCard } from './SandPaintedGiftCard';
 
@@ -1226,6 +1227,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             </p>
           )}
         </div>
+
+        {(attending || alreadyRegisteredByFamily) && (
+          <CalendarEventCard
+            settings={settings}
+            groupSlug={group?.slug ?? null}
+            variant="confirmation"
+            className="mt-4 text-left"
+          />
+        )}
 
         {(giftMode === 'communal' || giftMode === 'envelope') && (
           <div className="mt-4 p-4 rounded-2xl bg-[#fbf5ea] border border-[#e9c68a]/80 text-left space-y-3">

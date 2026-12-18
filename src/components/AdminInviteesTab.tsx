@@ -43,6 +43,8 @@ import type {
   InviteStatus,
   PrivateRsvp,
 } from '@/lib/types';
+import { CloudSelect } from './CloudSelect';
+import { getInviteeInitials } from './GroupInviteePicker';
 
 interface AdminInviteesTabProps {
   invitees: InviteeRecord[];
@@ -61,6 +63,31 @@ const SIDE_LABELS: Record<FamilySide, string> = {
   mom: 'Mamá',
   both: 'Ambos',
   unspecified: 'Sin asignar',
+};
+
+const SIDE_AVATAR_CLASSES: Record<FamilySide, string> = {
+  dad: 'bg-sky-100 text-[#2e6b9c] border-sky-200',
+  mom: 'bg-rose-100 text-[#a53f6a] border-rose-200',
+  both: 'bg-indigo-100 text-indigo-700 border-indigo-200',
+  unspecified: 'bg-amber-50 text-[#8a5d22] border-amber-200',
+};
+
+const MATCH_BASIS_BADGE: Record<
+  'phone_and_name' | 'phone' | 'name',
+  { label: string; badgeClass: string }
+> = {
+  phone_and_name: {
+    label: 'Teléfono + Nombre',
+    badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+  },
+  phone: {
+    label: 'Mismo teléfono',
+    badgeClass: 'bg-amber-100 text-amber-950 border-amber-300',
+  },
+  name: {
+    label: 'Nombre completo similar',
+    badgeClass: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+  },
 };
 
 const STATUS_LABELS: Record<InviteStatus, { label: string; badgeClass: string }> = {
@@ -115,6 +142,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   const [rsvpFilter, setRsvpFilter] = useState<
     'all' | 'confirmed' | 'pending' | 'sent_pending'
   >('all');
+  const [showOnlyDuplicates, setShowOnlyDuplicates] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Selección múltiple para armar o mover a grupos
@@ -138,12 +166,16 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   const [savingOne, setSavingOne] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [pendingDuplicateConfirm, setPendingDuplicateConfirm] = useState<InviteeRecord | null>(
+    null,
+  );
 
   // Pegado masivo
   const [showBulkBox, setShowBulkBox] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [bulkSide, setBulkSide] = useState<FamilySide>('dad');
   const [bulkGroupId, setBulkGroupId] = useState<string>('');
+  const [skipDuplicatePhones, setSkipDuplicatePhones] = useState(true);
   const [savingBulk, setSavingBulk] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
 
@@ -177,9 +209,82 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
     [invitees, rsvps],
   );
 
+  const duplicateBasisByInviteeId = useMemo(() => {
+    const rank: Record<'phone_and_name' | 'phone' | 'name', number> = {
+      phone_and_name: 0,
+      phone: 1,
+      name: 2,
+    };
+    const map = new Map<string, 'phone_and_name' | 'phone' | 'name'>();
+    const record = (id: string | null, basis: 'phone_and_name' | 'phone' | 'name') => {
+      if (!id) return;
+      const existing = map.get(id);
+      if (!existing || rank[basis] < rank[existing]) {
+        map.set(id, basis);
+      }
+    };
+    for (const dup of duplicates) {
+      record(dup.inviteeIdA, dup.matchBasis);
+      record(dup.inviteeIdB, dup.matchBasis);
+    }
+    return map;
+  }, [duplicates]);
+
+  const existingPhoneMatch = useMemo(() => {
+    const normalized = normalizePhoneDigits(formatQuickAddPhone(phone).digits);
+    if (normalized.length < 7) return null;
+    return (
+      invitees.find(
+        (inv) => normalizePhoneDigits(inv.phoneNormalized || inv.phone) === normalized,
+      ) ?? null
+    );
+  }, [phone, invitees]);
+
+  const bulkDuplicateStats = useMemo(() => {
+    const lines = bulkText.split(/\r?\n/);
+    const existingPhones = new Set(
+      invitees
+        .map((inv) => normalizePhoneDigits(inv.phoneNormalized || inv.phone))
+        .filter((d) => d.length >= 7),
+    );
+    const seenInBatch = new Set<string>();
+    const keptLines: string[] = [];
+    let existingCount = 0;
+    let inBatchDupCount = 0;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const phoneMatch = line.match(/\+?\d[\d\s\-().]{6,}\d/);
+      const normDigits = phoneMatch
+        ? normalizePhoneDigits(formatQuickAddPhone(phoneMatch[0]).digits)
+        : '';
+      if (normDigits.length >= 7) {
+        if (existingPhones.has(normDigits)) {
+          existingCount += 1;
+          continue;
+        }
+        if (seenInBatch.has(normDigits)) {
+          inBatchDupCount += 1;
+          continue;
+        }
+        seenInBatch.add(normDigits);
+      }
+      keptLines.push(rawLine);
+    }
+
+    return {
+      existingCount,
+      inBatchDupCount,
+      totalSkipped: existingCount + inBatchDupCount,
+      filteredRawText: keptLines.join('\n'),
+    };
+  }, [bulkText, invitees]);
+
   const filteredInvitees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return invitees.filter((inv) => {
+      if (showOnlyDuplicates && !duplicateBasisByInviteeId.has(inv.id)) return false;
       if (sideFilter !== 'all' && inv.familySide !== sideFilter) return false;
       if (statusFilter !== 'all' && inv.inviteStatus !== statusFilter) return false;
       if (rsvpFilter !== 'all') {
@@ -205,7 +310,17 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
       }
       return true;
     });
-  }, [invitees, sideFilter, statusFilter, rsvpFilter, rsvpMatchMap, searchQuery, groupMap]);
+  }, [
+    invitees,
+    showOnlyDuplicates,
+    duplicateBasisByInviteeId,
+    sideFilter,
+    statusFilter,
+    rsvpFilter,
+    rsvpMatchMap,
+    searchQuery,
+    groupMap,
+  ]);
 
   const stats = useMemo(() => {
     const total = invitees.length;
@@ -276,8 +391,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
     return list;
   }, [groups, invitees]);
 
-  const handleAddSingle = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitSingleInvitee = async (forceAllowDuplicate = false) => {
     if (savingOne) return;
     setFormError(null);
     setFormSuccess(null);
@@ -298,6 +412,12 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
       return;
     }
 
+    if (existingPhoneMatch && !forceAllowDuplicate) {
+      setPendingDuplicateConfirm(existingPhoneMatch);
+      return;
+    }
+
+    setPendingDuplicateConfirm(null);
     setSavingOne(true);
     try {
       const res = await fetch('/api/admin/invitees', {
@@ -331,6 +451,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
       setFullName('');
       setPhone('');
       setNotes('');
+      setPendingDuplicateConfirm(null);
       const createdName = json.invitee?.fullName || cleanName;
       setFormSuccess(`"${createdName}" agregado a la lista unificada.`);
       if (json.invitee) {
@@ -347,10 +468,32 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
     }
   };
 
+  const handleAddSingle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitSingleInvitee(false);
+  };
+
   const handleBulkImport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingBulk) return;
     setBulkError(null);
+
+    const effectiveRawText = skipDuplicatePhones
+      ? bulkDuplicateStats.filteredRawText
+      : bulkText;
+    const skippedDuplicatesCount = skipDuplicatePhones
+      ? bulkDuplicateStats.totalSkipped
+      : 0;
+
+    if (!effectiveRawText.trim()) {
+      const msg =
+        skippedDuplicatesCount > 0
+          ? `Todas las líneas (${skippedDuplicatesCount}) tenían teléfonos ya registrados o repetidos en este lote.`
+          : 'Pega al menos una línea con nombre y teléfono para importar.';
+      setBulkError(msg);
+      return;
+    }
+
     setSavingBulk(true);
     try {
       const res = await fetch('/api/admin/invitees', {
@@ -359,7 +502,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'bulk',
-          rawText: bulkText,
+          rawText: effectiveRawText,
           defaultFamilySide: bulkSide,
           defaultGroupId: bulkGroupId || null,
           defaultCountryCode: '57',
@@ -383,11 +526,18 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
         return;
       }
       const count = json.created?.length ?? 0;
-      const skipped = json.skippedCount ?? 0;
+      const skippedFormat = json.skippedCount ?? 0;
       setBulkText('');
       setShowBulkBox(false);
+      const skipNotes: string[] = [];
+      if (skippedDuplicatesCount > 0) {
+        skipNotes.push(`${skippedDuplicatesCount} teléfono(s) repetido(s) omitido(s)`);
+      }
+      if (skippedFormat > 0) {
+        skipNotes.push(`${skippedFormat} línea(s) omitida(s) por formato`);
+      }
       onNotice(
-        `Importados ${count} invitado(s)${skipped > 0 ? ` (${skipped} línea(s) omitida(s) por formato)` : ''}.`,
+        `Importados ${count} invitado(s)${skipNotes.length > 0 ? ` (${skipNotes.join(' · ')})` : ''}.`,
       );
       await onRefresh();
     } catch {
@@ -732,24 +882,42 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                 Posibles invitados repetidos ({duplicates.length})
               </h3>
               <p className="text-xs text-amber-900">
-                Detectamos teléfonos repetidos o nombres muy similares (por ejemplo, si ambos agregaron al mismo familiar).
+                Priorizamos coincidencias por <strong>número de teléfono normalizado</strong> (evitando falsos positivos como &ldquo;Jhon&rdquo; vs &ldquo;Jhonatan&rdquo; o dos personas llamadas &ldquo;Juan&rdquo; con distinto celular).
               </p>
             </div>
           </div>
 
           <div className="space-y-2">
             {duplicates.map((dup) => {
+              const invA = invitees.find((i) => i.id === dup.inviteeIdA) ?? null;
               const invB = dup.inviteeIdB
-                ? invitees.find((i) => i.id === dup.inviteeIdB)
+                ? invitees.find((i) => i.id === dup.inviteeIdB) ?? null
                 : null;
+              const basisMeta = MATCH_BASIS_BADGE[dup.matchBasis];
               const targetIdToDismiss = dup.inviteeIdB || dup.rsvpId;
               return (
                 <div
                   key={dup.id}
-                  className="p-3 rounded-xl bg-white/95 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#23394d]"
+                  className="p-3 rounded-2xl bg-white/95 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#23394d]"
                 >
-                  <span className="font-semibold">{dup.message}</span>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full border text-[10px] font-bold ${basisMeta.badgeClass}`}
+                    >
+                      {basisMeta.label}
+                    </span>
+                    <span className="font-semibold">{dup.message}</span>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
+                    {invA && invB && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteInvitee(invA.id, invA.fullName)}
+                        className="px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer"
+                      >
+                        Eliminar a {invA.fullName.split(' ')[0]}
+                      </button>
+                    )}
                     {invB && (
                       <button
                         type="button"
@@ -823,32 +991,38 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
               setPhone(e.target.value);
               if (formError) setFormError(null);
               if (formSuccess) setFormSuccess(null);
+              if (pendingDuplicateConfirm) setPendingDuplicateConfirm(null);
             }}
             placeholder="Ej: 300 123 4567 o +573001234567 *"
             className="cloud-input text-sm tabular-nums"
           />
-          <select
+          <CloudSelect
             value={familySide}
-            onChange={(e) => setFamilySide(e.target.value as FamilySide)}
-            className="cloud-input text-sm"
-          >
-            <option value="dad">Lado: Papá</option>
-            <option value="mom">Lado: Mamá</option>
-            <option value="both">Lado: Ambos</option>
-            <option value="unspecified">Lado: Sin asignar</option>
-          </select>
-          <select
+            onChange={(val) => setFamilySide(val as FamilySide)}
+            ariaLabel="Lado familiar"
+            options={[
+              { value: 'dad', label: 'Lado: Papá', badge: 'Papá', badgeTone: 'sky' },
+              { value: 'mom', label: 'Lado: Mamá', badge: 'Mamá', badgeTone: 'rose' },
+              { value: 'both', label: 'Lado: Ambos', badge: 'Ambos', badgeTone: 'indigo' },
+              { value: 'unspecified', label: 'Lado: Sin asignar', badgeTone: 'amber' },
+            ]}
+          />
+          <CloudSelect
             value={groupId}
-            onChange={(e) => setGroupId(e.target.value)}
-            className="cloud-input text-sm"
-          >
-            <option value="">Enlace general (/)</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.groupName}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setGroupId(val)}
+            ariaLabel="Grupo asignado"
+            searchable={groups.length > 5}
+            searchPlaceholder="Buscar grupo…"
+            options={[
+              { value: '', label: 'Enlace general (/)' },
+              ...groups.map((g) => ({
+                value: g.id,
+                label: g.groupName,
+                badge: g.isOpenGroup ? 'Libre' : 'Familiar',
+                badgeTone: (g.isOpenGroup ? 'emerald' : 'sky') as 'emerald' | 'sky',
+              })),
+            ]}
+          />
 
           <div className="sm:col-span-4">
             <input
@@ -868,6 +1042,53 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
             <span>{savingOne ? 'Agregando...' : 'Agregar'}</span>
           </button>
         </form>
+
+        {existingPhoneMatch && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-2xl bg-amber-50/95 border border-amber-300 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          >
+            <div className="space-y-0.5">
+              <p className="font-bold flex flex-wrap items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-bold">
+                  Teléfono repetido
+                </span>
+                <span>
+                  Este número ya pertenece a <strong>{existingPhoneMatch.fullName}</strong> ({existingPhoneMatch.phone})
+                </span>
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Lado: {SIDE_LABELS[existingPhoneMatch.familySide]}
+                {existingPhoneMatch.groupId && groupMap.get(existingPhoneMatch.groupId)
+                  ? ` · Grupo: ${groupMap.get(existingPhoneMatch.groupId)!.groupName}`
+                  : ' · Sin grupo (Enlace general)'}
+                {pendingDuplicateConfirm
+                  ? ' — ¿Seguro deseas guardar otro contacto con el mismo número?'
+                  : ''}
+              </p>
+            </div>
+            {pendingDuplicateConfirm && (
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPendingDuplicateConfirm(null)}
+                  className="btn-cloud-secondary !min-h-[34px] text-[11px] !px-3"
+                >
+                  Cancelar (ya existe)
+                </button>
+                <button
+                  type="button"
+                  disabled={savingOne}
+                  onClick={() => submitSingleInvitee(true)}
+                  className="min-h-[34px] px-3 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                >
+                  Guardar de todas formas
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {formError && (
           <div
@@ -914,29 +1135,58 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                 <span>{bulkError}</span>
               </div>
             )}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label className="inline-flex items-center gap-2 font-semibold text-[#23394d] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={skipDuplicatePhones}
+                  onChange={(e) => setSkipDuplicatePhones(e.target.checked)}
+                  className="w-4 h-4 accent-[#5a9fd4]"
+                />
+                <span>Omitir teléfonos repetidos automáticamente (recomendado)</span>
+              </label>
+              {bulkDuplicateStats.totalSkipped > 0 && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-950">
+                  {bulkDuplicateStats.existingCount > 0 &&
+                    `${bulkDuplicateStats.existingCount} ya en tu lista`}
+                  {bulkDuplicateStats.existingCount > 0 &&
+                    bulkDuplicateStats.inBatchDupCount > 0 &&
+                    ' · '}
+                  {bulkDuplicateStats.inBatchDupCount > 0 &&
+                    `${bulkDuplicateStats.inBatchDupCount} repetido(s) en el pegado`}
+                </span>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <select
+              <CloudSelect
+                size="sm"
                 value={bulkSide}
-                onChange={(e) => setBulkSide(e.target.value as FamilySide)}
-                className="cloud-input text-xs !min-h-[42px]"
-              >
-                <option value="dad">Etiquetar lote: Papá</option>
-                <option value="mom">Etiquetar lote: Mamá</option>
-                <option value="both">Etiquetar lote: Ambos</option>
-                <option value="unspecified">Sin etiqueta de lado</option>
-              </select>
-              <select
+                onChange={(val) => setBulkSide(val as FamilySide)}
+                ariaLabel="Etiquetar lote por lado"
+                options={[
+                  { value: 'dad', label: 'Etiquetar lote: Papá', badge: 'Papá', badgeTone: 'sky' },
+                  { value: 'mom', label: 'Etiquetar lote: Mamá', badge: 'Mamá', badgeTone: 'rose' },
+                  { value: 'both', label: 'Etiquetar lote: Ambos', badge: 'Ambos', badgeTone: 'indigo' },
+                  { value: 'unspecified', label: 'Sin etiqueta de lado' },
+                ]}
+              />
+              <CloudSelect
+                size="sm"
                 value={bulkGroupId}
-                onChange={(e) => setBulkGroupId(e.target.value)}
-                className="cloud-input text-xs !min-h-[42px]"
-              >
-                <option value="">Asignar grupo: Enlace general</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.groupName}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setBulkGroupId(val)}
+                ariaLabel="Grupo por defecto del lote"
+                searchable={groups.length > 5}
+                searchPlaceholder="Buscar grupo…"
+                options={[
+                  { value: '', label: 'Asignar grupo: Enlace general' },
+                  ...groups.map((g) => ({
+                    value: g.id,
+                    label: g.groupName,
+                    badge: g.isOpenGroup ? 'Libre' : 'Familiar',
+                    badgeTone: (g.isOpenGroup ? 'emerald' : 'sky') as 'emerald' | 'sky',
+                  })),
+                ]}
+              />
               <button
                 type="submit"
                 disabled={savingBulk}
@@ -997,21 +1247,29 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                 <label className="block text-xs font-bold text-[#23394d] mb-1">
                   Invitado de muestra
                 </label>
-                <select
+                <CloudSelect
+                  size="sm"
                   value={sampleInvitee?.id || ''}
-                  onChange={(e) => setTestSampleId(e.target.value)}
-                  className="cloud-input text-xs !min-h-[42px]"
-                >
-                  {invitees.length === 0 ? (
-                    <option value="">Agrega un invitado primero</option>
-                  ) : (
-                    invitees.map((inv) => (
-                      <option key={inv.id} value={inv.id}>
-                        {inv.fullName} ({SIDE_LABELS[inv.familySide]})
-                      </option>
-                    ))
-                  )}
-                </select>
+                  onChange={(val) => setTestSampleId(val)}
+                  searchable
+                  searchPlaceholder="Buscar invitado…"
+                  placeholder="Agrega un invitado primero"
+                  disabled={invitees.length === 0}
+                  options={invitees.map((inv) => ({
+                    value: inv.id,
+                    label: inv.fullName,
+                    description: inv.phone,
+                    badge: SIDE_LABELS[inv.familySide],
+                    badgeTone:
+                      inv.familySide === 'dad'
+                        ? 'sky'
+                        : inv.familySide === 'mom'
+                          ? 'rose'
+                          : inv.familySide === 'both'
+                            ? 'indigo'
+                            : 'amber',
+                  }))}
+                />
               </div>
             </div>
 
@@ -1183,6 +1441,24 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
             </button>
           ))}
 
+          {duplicates.length > 0 && (
+            <>
+              <span className="mx-1 text-sky-200">|</span>
+              <button
+                type="button"
+                onClick={() => setShowOnlyDuplicates((v) => !v)}
+                className={`min-h-[34px] px-3 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  showOnlyDuplicates
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                }`}
+              >
+                <AlertTriangle className="w-3 h-3" />
+                <span>Solo duplicados ({duplicateBasisByInviteeId.size})</span>
+              </button>
+            </>
+          )}
+
           {filteredInvitees.length > 0 && (
             <button
               type="button"
@@ -1217,18 +1493,24 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                 </button>
 
                 <div className="flex items-center gap-1.5">
-                  <select
+                  <CloudSelect
+                    size="xs"
                     value={moveTargetGroupId}
-                    onChange={(e) => setMoveTargetGroupId(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl border border-sky-200 bg-white text-xs font-semibold text-[#23394d]"
-                  >
-                    <option value="">Sin grupo (Enlace general)</option>
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.groupName}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setMoveTargetGroupId(val)}
+                    ariaLabel="Mover seleccionados a grupo"
+                    className="min-w-[190px]"
+                    searchable={groups.length > 5}
+                    searchPlaceholder="Buscar grupo…"
+                    options={[
+                      { value: '', label: 'Sin grupo (Enlace general)' },
+                      ...groups.map((g) => ({
+                        value: g.id,
+                        label: g.groupName,
+                        badge: g.isOpenGroup ? 'Libre' : 'Familiar',
+                        badgeTone: (g.isOpenGroup ? 'emerald' : 'sky') as 'emerald' | 'sky',
+                      })),
+                    ]}
+                  />
                   <button
                     type="button"
                     disabled={movingSelected}
@@ -1348,16 +1630,20 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                   })
                 : '';
 
+              const dupBasis = duplicateBasisByInviteeId.get(inv.id);
+
               return (
                 <div
                   key={inv.id}
-                  className={`p-3.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                  className={`p-3.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-colors ${
                     isSelected
-                      ? 'bg-sky-50/70 border-sky-300'
-                      : 'bg-white/95 border-sky-100'
+                      ? 'bg-sky-50/75 border-sky-300'
+                      : dupBasis
+                        ? 'bg-amber-50/35 border-amber-300'
+                        : 'bg-white/95 border-sky-100 hover:border-sky-200'
                   }`}
                 >
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="checkbox"
@@ -1366,6 +1652,12 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                         aria-label={`Seleccionar a ${inv.fullName}`}
                         className="w-4 h-4 accent-[#5a9fd4] cursor-pointer shrink-0"
                       />
+                      <span
+                        className={`w-8 h-8 rounded-full border text-[11px] font-bold flex items-center justify-center shrink-0 ${SIDE_AVATAR_CLASSES[inv.familySide]}`}
+                        aria-hidden="true"
+                      >
+                        {getInviteeInitials(inv.fullName)}
+                      </span>
                       <span className="font-bold text-sm text-[#23394d]">
                         {inv.fullName}
                       </span>
@@ -1380,6 +1672,13 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                       >
                         {statusMeta.label}
                       </span>
+                      {dupBasis && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${MATCH_BASIS_BADGE[dupBasis].badgeClass}`}
+                        >
+                          {MATCH_BASIS_BADGE[dupBasis].label}
+                        </span>
+                      )}
                       {rsvpMatch?.status === 'confirmed' && rsvpMatch.rsvp && (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-[10px] font-bold text-emerald-800">
                           ✓ Confirmó ({rsvpMatch.rsvp.adultsCount}A+{rsvpMatch.rsvp.childrenCount}N)
@@ -1403,37 +1702,46 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#4e677d]">
-                      <select
+                      <CloudSelect
+                        size="xs"
                         value={inv.groupId ?? ''}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           handlePatchInvitee(inv.id, {
-                            groupId: e.target.value || null,
+                            groupId: val || null,
                           })
                         }
-                        className="px-2 py-1 rounded-lg border border-sky-200 bg-white text-xs font-semibold text-[#23394d]"
-                      >
-                        <option value="">Enlace general (/)</option>
-                        {groups.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            Grupo: {g.groupName}
-                          </option>
-                        ))}
-                      </select>
+                        ariaLabel={`Grupo de ${inv.fullName}`}
+                        className="min-w-[180px]"
+                        searchable={groups.length > 5}
+                        searchPlaceholder="Buscar grupo…"
+                        options={[
+                          { value: '', label: 'Enlace general (/)' },
+                          ...groups.map((g) => ({
+                            value: g.id,
+                            label: g.groupName,
+                            badge: g.isOpenGroup ? 'Libre' : 'Familiar',
+                            badgeTone: (g.isOpenGroup ? 'emerald' : 'sky') as 'emerald' | 'sky',
+                          })),
+                        ]}
+                      />
 
-                      <select
+                      <CloudSelect
+                        size="xs"
                         value={inv.familySide}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           handlePatchInvitee(inv.id, {
-                            familySide: e.target.value as FamilySide,
+                            familySide: val as FamilySide,
                           })
                         }
-                        className="px-2 py-1 rounded-lg border border-sky-200 bg-white text-xs font-semibold text-[#23394d]"
-                      >
-                        <option value="dad">Papá</option>
-                        <option value="mom">Mamá</option>
-                        <option value="both">Ambos</option>
-                        <option value="unspecified">Sin asignar</option>
-                      </select>
+                        ariaLabel={`Lado familiar de ${inv.fullName}`}
+                        className="min-w-[125px]"
+                        options={[
+                          { value: 'dad', label: 'Papá' },
+                          { value: 'mom', label: 'Mamá' },
+                          { value: 'both', label: 'Ambos' },
+                          { value: 'unspecified', label: 'Sin asignar' },
+                        ]}
+                      />
 
                       {inv.notes && <span className="italic">· {inv.notes}</span>}
                     </div>

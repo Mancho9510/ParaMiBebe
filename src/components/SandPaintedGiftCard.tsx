@@ -21,6 +21,7 @@ import type {
   ThemeVariant,
 } from '@/lib/types';
 import { ToyBottleIcon, ToyStackingRingsIcon } from './BabyToyIcons';
+import { CloudSelect } from './CloudSelect';
 
 interface SandPaintedGiftCardProps {
   gift: PublicGift;
@@ -498,20 +499,24 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
                 <label className="block text-xs font-bold text-[#23394d] mb-1.5">
                   ¿A qué otro regalo enviamos el sobrante de {formatCop(overflowAmount)}?
                 </label>
-                <select
+                <CloudSelect
                   value={selectedOverflowTarget}
-                  onChange={(e) => onSelectOverflowTarget(e.target.value)}
-                  className="cloud-input text-sm"
-                >
-                  {otherAvailableCommunalGifts.map((other) => (
-                    <option key={other.id} value={other.id}>
-                      {other.title} (faltan {formatCop(other.remainingAmount)})
-                    </option>
-                  ))}
-                  <option value="envelope">
-                    Lluvia de Sobres para {babyName}
-                  </option>
-                </select>
+                  onChange={(val) => onSelectOverflowTarget(val)}
+                  ariaLabel="Regalo destino para el sobrante"
+                  searchable={otherAvailableCommunalGifts.length > 5}
+                  searchPlaceholder="Buscar regalo…"
+                  options={[
+                    ...otherAvailableCommunalGifts.map((other) => ({
+                      value: other.id,
+                      label: other.title,
+                      description: `Faltan ${formatCop(other.remainingAmount)}`,
+                    })),
+                    {
+                      value: 'envelope',
+                      label: `Lluvia de Sobres para ${babyName}`,
+                    },
+                  ]}
+                />
               </div>
 
               <div className="p-3 rounded-xl bg-white/85 border border-[#e9c68a]/60 text-xs text-[#23394d] space-y-1">

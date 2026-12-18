@@ -17,6 +17,7 @@ import type {
   PublicGroupGreeting,
   PublicGroupPool,
 } from '@/lib/types';
+import { CloudSelect } from './CloudSelect';
 
 interface GroupPoolSectionProps {
   group: PublicGroupGreeting;
@@ -260,20 +261,25 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
               <label className="block text-xs font-bold text-[#23394d] mb-1">
                 ¿Para qué es la vaquita?
               </label>
-              <select
+              <CloudSelect
+                size="sm"
                 value={poolGiftId}
-                onChange={(e) => setPoolGiftId(e.target.value)}
-                className="cloud-input text-xs !min-h-[42px]"
-              >
-                {availableCommunalGifts.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.title} (faltan {formatCop(g.remainingAmount)})
-                  </option>
-                ))}
-                <option value="free">
-                  Vaquita libre / Regalo elegido por el grupo
-                </option>
-              </select>
+                onChange={(val) => setPoolGiftId(val)}
+                ariaLabel="Objetivo de la vaquita"
+                searchable={availableCommunalGifts.length > 5}
+                searchPlaceholder="Buscar regalo…"
+                options={[
+                  ...availableCommunalGifts.map((g) => ({
+                    value: g.id,
+                    label: g.title,
+                    description: `Faltan ${formatCop(g.remainingAmount)}`,
+                  })),
+                  {
+                    value: 'free',
+                    label: 'Vaquita libre / Regalo elegido por el grupo',
+                  },
+                ]}
+              />
             </div>
 
             <div>
@@ -493,16 +499,19 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <select
+                  <CloudSelect
+                    size="sm"
                     value={pledgeDelivery}
-                    onChange={(e) => setPledgeDelivery(e.target.value as DeliveryMethod)}
-                    className="cloud-input text-xs !min-h-[40px] sm:w-auto"
-                  >
-                    <option value="nequi_llave">Transferencia Nequi / Bre-B</option>
-                    <option value="in_person">Entrega en persona</option>
-                    <option value="envelope">En sobre el día del evento</option>
-                    <option value="buy_directly">Compra directa del grupo</option>
-                  </select>
+                    onChange={(val) => setPledgeDelivery(val as DeliveryMethod)}
+                    ariaLabel="Método de entrega del aporte"
+                    className="sm:w-[250px]"
+                    options={[
+                      { value: 'nequi_llave', label: 'Transferencia Nequi / Bre-B' },
+                      { value: 'in_person', label: 'Entrega en persona' },
+                      { value: 'envelope', label: 'En sobre el día del evento' },
+                      { value: 'buy_directly', label: 'Compra directa del grupo' },
+                    ]}
+                  />
 
                   <div className="flex flex-wrap gap-2">
                     <a

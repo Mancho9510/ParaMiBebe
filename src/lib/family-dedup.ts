@@ -166,19 +166,38 @@ export function getEffectiveGroupSeats(
   return Math.max(1, group.reservedSeats || 0, group.members?.length ?? 0);
 }
 
+export function fullNamesStrictlyMatch(nameA: string, nameB: string): boolean {
+  const normA = normalizePersonName(nameA);
+  const normB = normalizePersonName(nameB);
+  if (!normA || !normB) return false;
+
+  const tokensA = extractNameTokens(normA);
+  const tokensB = extractNameTokens(normB);
+  if (tokensA.length < 2 || tokensB.length < 2) return false;
+
+  if (normA === normB) return true;
+  if (tokensA[0] !== tokensB[0]) return false;
+
+  const [shorter, longer] =
+    tokensA.length <= tokensB.length ? [tokensA, tokensB] : [tokensB, tokensA];
+  const longerSet = new Set(longer);
+  return shorter.every((token) => longerSet.has(token));
+}
+
 export interface InviteeDuplicateAlert {
   id: string;
   inviteeIdA: string;
   inviteeIdB: string | null;
   rsvpId: string | null;
   reason: 'same_phone' | 'similar_name' | 'already_rsvped';
+  matchBasis: 'phone_and_name' | 'phone' | 'name';
   severity: 'high' | 'medium';
   message: string;
 }
 
 export function detectInviteeDuplicates(
   invitees: InviteeRecord[],
-  rsvps: PrivateRsvp[],
+  _rsvps: PrivateRsvp[] = [],
 ): InviteeDuplicateAlert[] {
   const alerts: InviteeDuplicateAlert[] = [];
   const seenPairs = new Set<string>();
@@ -195,9 +214,11 @@ export function detectInviteeDuplicates(
 
       const phoneB = normalizePhoneDigits(b.phoneNormalized || b.phone);
       const samePhone = phoneA.length >= 7 && phoneA === phoneB;
-      const similarName = namesLikelyMatch(a.fullName, b.fullName);
+      const strictName = fullNamesStrictlyMatch(a.fullName, b.fullName);
+      const samePhoneAndName =
+        samePhone && (strictName || namesLikelyMatch(a.fullName, b.fullName));
 
-      if (!samePhone && !similarName) continue;
+      if (!samePhone && !strictName) continue;
 
       const pairKey = [a.id, b.id].sort().join(':');
       if (seenPairs.has(pairKey)) continue;
@@ -219,8 +240,11 @@ export function detectInviteeDuplicates(
           inviteeIdB: b.id,
           rsvpId: null,
           reason: 'same_phone',
+          matchBasis: samePhoneAndName ? 'phone_and_name' : 'phone',
           severity: 'high',
-          message: `Mismo teléfono (${a.phone}) para "${a.fullName}" y "${b.fullName}"${sideNote}.`,
+          message: samePhoneAndName
+            ? `Mismo teléfono (${a.phone}) y nombre coincidente para "${a.fullName}" y "${b.fullName}"${sideNote}.`
+            : `Mismo teléfono (${a.phone}) para "${a.fullName}" y "${b.fullName}"${sideNote}.`,
         });
       } else {
         alerts.push({
@@ -229,34 +253,21 @@ export function detectInviteeDuplicates(
           inviteeIdB: b.id,
           rsvpId: null,
           reason: 'similar_name',
+          matchBasis: 'name',
           severity: 'medium',
-          message: `Posible invitado repetido por nombre similar: "${a.fullName}" y "${b.fullName}"${sideNote}.`,
+          message: `Nombre completo similar con teléfonos distintos: "${a.fullName}" y "${b.fullName}"${sideNote}.`,
         });
-      }
-    }
-
-    // Cruce contra RSVPs ya registrados
-    for (const r of rsvps) {
-      if (a.dismissedDuplicateOf === r.id) continue;
-      const phoneR = normalizePhoneDigits(r.guestPhone);
-      const samePhone = phoneA.length >= 7 && phoneA === phoneR;
-      const sameName = normalizePersonName(a.fullName) === normalizePersonName(r.guestName);
-      if (samePhone || sameName) {
-        alerts.push({
-          id: `inv-rsvp:${a.id}:${r.id}`,
-          inviteeIdA: a.id,
-          inviteeIdB: null,
-          rsvpId: r.id,
-          reason: 'already_rsvped',
-          severity: 'medium',
-          message: `"${a.fullName}" ya tiene confirmación registrada (${r.guestName}).`,
-        });
-        break;
       }
     }
   }
 
-  return alerts;
+  const priorityOrder: Record<InviteeDuplicateAlert['matchBasis'], number> = {
+    phone_and_name: 0,
+    phone: 1,
+    name: 2,
+  };
+
+  return alerts.sort((x, y) => priorityOrder[x.matchBasis] - priorityOrder[y.matchBasis]);
 }
 
 export function findClientNameOverlaps(

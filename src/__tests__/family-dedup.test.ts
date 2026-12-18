@@ -15,10 +15,11 @@ import {
 import {
   countConfirmedFamilies,
   detectAdminDuplicateWarnings,
+  detectInviteeDuplicates,
   namesLikelyMatch,
   normalizePhoneDigits,
 } from '@/lib/family-dedup';
-import type { PrivateRsvp } from '@/lib/types';
+import type { InviteeRecord, PrivateRsvp } from '@/lib/types';
 import { groupInputSchema, groupPatchSchema } from '@/lib/validators';
 
 const tmpDir = path.join(os.tmpdir(), `bebe-dedup-vitest-${process.pid}`);
@@ -821,5 +822,97 @@ describe('Cruce Familiar y Anti-Duplicados (Capas A + B + C + D)', () => {
     expect(report.alerts.some((a) => a.id === 'phone-status:3171001001')).toBe(true);
     expect(report.rsvpWarnings[rDeclinedJson.rsvpId]?.length).toBeGreaterThanOrEqual(1);
     expect(report.rsvpWarnings[rAlreadyJson.rsvpId]).toBeUndefined();
+  });
+
+  it('detectInviteeDuplicates prioriza teléfono y elimina falsos positivos reales (Jhon/Jhonatan, Juan/Juan Pablo, Andres/Andres, confirmados)', () => {
+    const mkInv = (
+      id: string,
+      fullName: string,
+      phone: string,
+      familySide: InviteeRecord['familySide'] = 'dad',
+    ): InviteeRecord => ({
+      id,
+      fullName,
+      phone,
+      phoneNormalized: normalizePhoneDigits(phone),
+      familySide,
+      groupId: null,
+      assignedSeats: null,
+      inviteStatus: 'draft',
+      lastSentAt: null,
+      dismissedDuplicateOf: null,
+      notes: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    });
+
+    const mkRsvp = (id: string, guestName: string, guestPhone: string): PrivateRsvp => ({
+      id,
+      guestName,
+      guestPhone,
+      attending: true,
+      adultsCount: 1,
+      childrenCount: 0,
+      companionsNotes: null,
+      groupSlug: null,
+      giftMode: 'none',
+      selectedGiftId: null,
+      customGiftNote: null,
+      dedicationMessage: null,
+      showDedicationPublicly: true,
+      publicDisplayAlias: null,
+      createdAt: '2026-12-02T00:00:00.000Z',
+    });
+
+    // Casos sin duplicado real -> 0 alertas
+    const nonDuplicateInvitees: InviteeRecord[] = [
+      mkInv('1', 'Jhon', '3001110001', 'dad'),
+      mkInv('2', 'Jhonatan', '3001110002', 'mom'),
+      mkInv('3', 'Juan', '3001110003', 'dad'),
+      mkInv('4', 'Juan Pablo Avlira', '3001110004', 'mom'),
+      mkInv('5', 'Andres', '3001110005', 'dad'),
+      mkInv('6', 'Andres', '3001110006', 'mom'),
+      mkInv('7', 'Nicolas Cuellar', '3001110007', 'dad'),
+      mkInv('8', 'Laura Valentina', '3001110008', 'mom'),
+      mkInv('9', 'Sebastian Novoa', '3001110009', 'dad'),
+      mkInv('10', 'Sonia', '3001110010', 'mom'),
+    ];
+
+    const matchingRsvps: PrivateRsvp[] = [
+      mkRsvp('r1', 'Nicolás Cuéllar', '3001110007'),
+      mkRsvp('r2', 'Valentina malagon', '3001110008'),
+      mkRsvp('r3', 'Cheo', '3001110004'),
+      mkRsvp('r4', 'Juan Sebastián Novoa Reyes', '3001110009'),
+      mkRsvp('r5', 'Sonia Pamplona', '3001110010'),
+    ];
+
+    expect(detectInviteeDuplicates(nonDuplicateInvitees, matchingRsvps)).toEqual([]);
+
+    // Casos que SÍ son duplicados -> motivo exacto (phone_and_name, phone, name)
+    const realDuplicates: InviteeRecord[] = [
+      mkInv('a1', 'Andres', '3001110005', 'dad'),
+      mkInv('a2', 'Andres', '+57 300 111 0005', 'mom'),
+      mkInv('p1', 'Juan', '3001110007', 'dad'),
+      mkInv('p2', 'Pedro', '3001110007', 'mom'),
+      mkInv('n1', 'Carlos Andrés Gómez', '3001110008', 'dad'),
+      mkInv('n2', 'Carlos Gómez', '3001110009', 'mom'),
+    ];
+
+    const alerts = detectInviteeDuplicates(realDuplicates, []);
+    expect(alerts).toHaveLength(3);
+    expect(alerts[0]).toMatchObject({
+      reason: 'same_phone',
+      matchBasis: 'phone_and_name',
+      severity: 'high',
+    });
+    expect(alerts[1]).toMatchObject({
+      reason: 'same_phone',
+      matchBasis: 'phone',
+      severity: 'high',
+    });
+    expect(alerts[2]).toMatchObject({
+      reason: 'similar_name',
+      matchBasis: 'name',
+      severity: 'medium',
+    });
   });
 });

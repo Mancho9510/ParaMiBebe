@@ -2,12 +2,12 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Calendar, Cloud, Heart, MapPin, SkipForward, Sparkles } from 'lucide-react';
-import { formatEventDate } from '@/lib/format';
+import { Cloud, Heart, SkipForward, Sparkles } from 'lucide-react';
 import { getThemeAsset } from '@/lib/theme-assets';
 import type { PublicEventSettings, PublicGroupGreeting } from '@/lib/types';
 import { ToyPacifierIcon, ToyRattleIcon } from './BabyToyIcons';
 import { BalloonNameHeading } from './BalloonNameHeading';
+import { CalendarEventCard } from './CalendarEventCard';
 import { StorkStopMotion } from './StorkStopMotion';
 
 interface StorybookIntroProps {
@@ -68,24 +68,6 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
     }, 30_000);
     return () => window.clearInterval(id);
   }, [settings.eventDate]);
-
-  const formattedDate = formatEventDate(settings.eventDate);
-
-  const calendarUrl = React.useMemo(() => {
-    if (!settings.eventDate) return null;
-    const start = new Date(settings.eventDate);
-    if (Number.isNaN(start.getTime())) return null;
-    const end = new Date(start.getTime() + 3 * 60 * 60 * 1000);
-    const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-    const params = new URLSearchParams({
-      action: 'TEMPLATE',
-      text: `Baby Shower de ${settings.babyName}`,
-      dates: `${fmt(start)}/${fmt(end)}`,
-      details: `${settings.invitationPhrase} — Papás: ${settings.parentsNames}`,
-      location: [settings.locationName, settings.locationAddress].filter(Boolean).join(', '),
-    });
-    return `https://calendar.google.com/calendar/render?${params.toString()}`;
-  }, [settings]);
 
   return (
     <section className="relative flex-1 min-h-0 flex flex-col items-center justify-center px-5 pt-16 pb-4 md:py-3 overflow-hidden">
@@ -272,80 +254,19 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           </span>
         </motion.div>
 
-        {/* Tarjeta de Fecha y Lugar */}
+        {/* Tarjeta de Fecha, Lugar y Calendario */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 3.85, ease: [0.22, 1, 0.36, 1] }}
-          className="watercolor-card mt-4 md:mt-3.5 px-4 py-3 sm:px-5 sm:py-3.5 w-full max-w-lg text-left sm:text-center"
+          className="mt-4 md:mt-3.5 w-full flex justify-center"
         >
-          {formattedDate ? (
-            <div className="space-y-1.5">
-              <div className="flex items-center sm:justify-center gap-2 text-[#23394d] font-bold text-sm capitalize">
-                <Calendar className="w-4 h-4 text-[#5a9fd4] shrink-0" />
-                <span>
-                  {formattedDate}
-                  {settings.eventTimeLabel ? ` · ${settings.eventTimeLabel}` : ''}
-                </span>
-              </div>
-              {(settings.locationName || settings.locationAddress) && (
-                <div className="flex items-start sm:justify-center gap-2 text-xs sm:text-sm text-[#4e677d]">
-                  <MapPin className="w-4 h-4 text-[#d8a35d] shrink-0 mt-0.5" />
-                  <span>
-                    {[settings.locationName, settings.locationAddress]
-                      .filter(Boolean)
-                      .join(' — ')}
-                  </span>
-                </div>
-              )}
-              {countdown && (
-                <div className="pt-1 flex items-center justify-start sm:justify-center gap-2 text-xs font-bold text-[#3d7fb4] tabular-nums">
-                  <Sparkles className="w-3.5 h-3.5 text-[#d8a35d]" />
-                  <span>
-                    Faltan {countdown.days} días, {countdown.hours}h y {countdown.minutes}m
-                  </span>
-                </div>
-              )}
-              <div className="pt-1.5 flex flex-wrap sm:justify-center gap-2">
-                {settings.mapsUrl && (
-                  <a
-                    href={settings.mapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-cloud-secondary text-xs !min-h-[38px] !px-4"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-[#5a9fd4]" />
-                    Ver ubicación
-                  </a>
-                )}
-                {calendarUrl && (
-                  <a
-                    href={calendarUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-cloud-secondary text-xs !min-h-[38px] !px-4"
-                  >
-                    <Calendar className="w-3.5 h-3.5 text-[#d8a35d]" />
-                    Agendar fecha
-                  </a>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-start sm:items-center gap-3 sm:justify-center">
-              <div className="w-9 h-9 rounded-full bg-sky-100/80 flex items-center justify-center shrink-0">
-                <Cloud className="w-4 h-4 text-[#5a9fd4]" />
-              </div>
-              <div className="text-left">
-                <p className="text-xs sm:text-sm font-bold text-[#23394d]">
-                  Fecha y lugar: Muy pronto por definir
-                </p>
-                <p className="text-xs text-[#4e677d]">
-                  Confirma tu asistencia hoy y te avisaremos por WhatsApp apenas fijemos el día y la hora.
-                </p>
-              </div>
-            </div>
-          )}
+          <CalendarEventCard
+            settings={settings}
+            groupSlug={group?.slug ?? null}
+            countdown={countdown}
+            variant="intro"
+          />
         </motion.div>
 
         {/* Botón protagonista + Saltar siempre accesible */}

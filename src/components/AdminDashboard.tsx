@@ -65,7 +65,9 @@ import type {
 } from '@/lib/types';
 import { AdminInviteesTab } from './AdminInviteesTab';
 import { BalloonNameHeading } from './BalloonNameHeading';
+import { CloudSelect } from './CloudSelect';
 import { CloudWishesMural } from './CloudWishesMural';
+import { getInviteeInitials, GroupInviteePicker } from './GroupInviteePicker';
 
 interface AdminDashboardProps {
   initialAuthenticated: boolean;
@@ -155,7 +157,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newMemberPhone, setNewMemberPhone] = useState('');
   const [newMemberSide, setNewMemberSide] = useState<FamilySide>('dad');
   const [newMemberRole, setNewMemberRole] = useState<GroupMemberRole>('adult');
-  const [pickInviteeForGroup, setPickInviteeForGroup] = useState('');
   const [pendingRemoveMember, setPendingRemoveMember] = useState<{
     index: number;
     name: string;
@@ -601,7 +602,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setNewMemberPhone('');
     setNewMemberSide('dad');
     setNewMemberRole('adult');
-    setPickInviteeForGroup('');
     setPendingRemoveMember(null);
     setDeleteRemovedInviteeIds([]);
   };
@@ -621,7 +621,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setNewMemberPhone('');
     setNewMemberSide('dad');
     setNewMemberRole('adult');
-    setPickInviteeForGroup('');
     setPendingRemoveMember(null);
     setDeleteRemovedInviteeIds([]);
   };
@@ -659,28 +658,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleAddInviteeToGroupMembers = (inv: InviteeRecord) => {
     const invDigits = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
-    const exists = groupMembers.some(
-      (m) =>
-        m.inviteeId === inv.id ||
-        (invDigits.length >= 7 && m.phone && normalizePhoneDigits(m.phone) === invDigits),
-    );
-    if (exists) return;
-    const next = [
-      ...groupMembers,
-      {
-        name: inv.fullName,
-        role: 'adult' as GroupMemberRole,
-        phone: inv.phone,
-        familySide: inv.familySide,
-        inviteeId: inv.id,
-      },
-    ];
-    setGroupMembers(next);
-    const currentSeats = parseInt(groupSeats, 10) || 0;
-    if (!groupIsOpen && currentSeats < next.length) {
-      setGroupSeats(String(next.length));
-    }
-    setPickInviteeForGroup('');
+    setGroupMembers((prev) => {
+      const exists = prev.some(
+        (m) =>
+          m.inviteeId === inv.id ||
+          (invDigits.length >= 7 && m.phone && normalizePhoneDigits(m.phone) === invDigits),
+      );
+      if (exists) return prev;
+      const next = [
+        ...prev,
+        {
+          name: inv.fullName,
+          role: 'adult' as GroupMemberRole,
+          phone: inv.phone,
+          familySide: inv.familySide,
+          inviteeId: inv.id,
+        },
+      ];
+      if (!groupIsOpen) {
+        setGroupSeats((curr) => String(Math.max(parseInt(curr, 10) || 0, next.length)));
+      }
+      return next;
+    });
+  };
+
+  const handleAddManyInviteesToGroupMembers = (list: InviteeRecord[]) => {
+    if (list.length === 0) return;
+    setGroupMembers((prev) => {
+      const next = [...prev];
+      const existingIds = new Set(
+        next.map((m) => m.inviteeId).filter((id): id is string => Boolean(id)),
+      );
+      const existingPhones = new Set(
+        next
+          .map((m) => (m.phone ? normalizePhoneDigits(m.phone) : ''))
+          .filter((d) => d.length >= 7),
+      );
+
+      for (const inv of list) {
+        const d = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
+        if (existingIds.has(inv.id) || (d.length >= 7 && existingPhones.has(d))) {
+          continue;
+        }
+        next.push({
+          name: inv.fullName,
+          role: 'adult' as GroupMemberRole,
+          phone: inv.phone,
+          familySide: inv.familySide,
+          inviteeId: inv.id,
+        });
+        existingIds.add(inv.id);
+        if (d.length >= 7) existingPhones.add(d);
+      }
+
+      if (!groupIsOpen) {
+        setGroupSeats((curr) => String(Math.max(parseInt(curr, 10) || 0, next.length)));
+      }
+      return next;
+    });
   };
 
   const applyMemberRemoval = (index: number, alsoDeleteInvitee: boolean) => {
@@ -1609,10 +1644,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>Detector de posibles invitados duplicados o cruces</span>
                 </p>
-                <ul className="space-y-1 pl-5 list-disc text-amber-900">
-                  {duplicateReport.alerts.map((alert) => (
-                    <li key={alert.id}>{alert.message}</li>
-                  ))}
+                <ul className="space-y-1.5 text-amber-900">
+                  {duplicateReport.alerts.map((alert) => {
+                    const badge =
+                      alert.type === 'duplicate_phone'
+                        ? {
+                            label: 'Mismo teléfono',
+                            cls: 'bg-rose-100 text-rose-800 border-rose-300',
+                          }
+                        : alert.type === 'cross_link'
+                          ? {
+                              label: 'Cruce entre enlaces',
+                              cls: 'bg-amber-100 text-amber-950 border-amber-300',
+                            }
+                          : alert.type === 'over_capacity'
+                            ? {
+                                label: 'Sobrecupo',
+                                cls: 'bg-rose-100 text-rose-800 border-rose-300',
+                              }
+                            : {
+                                label: 'Nombre similar',
+                                cls: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+                              };
+                    return (
+                      <li key={alert.id} className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`shrink-0 px-2 py-0.5 rounded-full border text-[10px] font-bold ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span>{alert.message}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
                 <p className="text-[11px] text-amber-800">
                   Usa <strong>&ldquo;Ya contado (0 cupos)&rdquo;</strong> o <strong>&ldquo;Editar cupos&rdquo;</strong> en cualquier registro repetido para corregir los cupos sin borrar su regalo ni su mensaje en las nubes.
@@ -1842,18 +1906,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <label className="block text-[11px] font-bold text-[#23394d] mb-1">
                               Grupo (slug opcional)
                             </label>
-                            <select
+                            <CloudSelect
+                              size="sm"
                               value={editRsvpGroupSlug}
-                              onChange={(e) => setEditRsvpGroupSlug(e.target.value)}
-                              className="cloud-input !min-h-[38px] text-xs"
-                            >
-                              <option value="">Sin grupo (enlace general)</option>
-                              {data.groups.map((g) => (
-                                <option key={g.id} value={g.slug}>
-                                  {g.groupName} ({g.slug})
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(val) => setEditRsvpGroupSlug(val)}
+                              searchable={data.groups.length > 5}
+                              searchPlaceholder="Buscar grupo…"
+                              options={[
+                                { value: '', label: 'Sin grupo (enlace general)' },
+                                ...data.groups.map((g) => ({
+                                  value: g.slug,
+                                  label: g.groupName,
+                                  description: `/invitacion/${g.slug}`,
+                                })),
+                              ]}
+                            />
                           </div>
 
                           <div className="sm:col-span-2">
@@ -2062,14 +2129,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
                     Tipo de regalo
                   </label>
-                  <select
+                  <CloudSelect
                     value={giftCategory}
-                    onChange={(e) => setGiftCategory(e.target.value as GiftCategory)}
-                    className="cloud-input"
-                  >
-                    <option value="communal">Comunitario (Granitos de arena)</option>
-                    <option value="individual">Individual (1 o varios cupos)</option>
-                  </select>
+                    onChange={(val) => setGiftCategory(val as GiftCategory)}
+                    options={[
+                      { value: 'communal', label: 'Comunitario (Granitos de arena)' },
+                      { value: 'individual', label: 'Individual (1 o varios cupos)' },
+                    ]}
+                  />
                 </div>
 
                 {giftCategory === 'individual' && (
@@ -2120,17 +2187,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
                     Ilustración acuarela o URL
                   </label>
-                  <select
+                  <CloudSelect
                     value={giftImageUrl}
-                    onChange={(e) => setGiftImageUrl(e.target.value)}
-                    className="cloud-input"
-                  >
-                    {PRESET_ILLUSTRATIONS.map((img) => (
-                      <option key={img.value} value={img.value}>
-                        {img.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setGiftImageUrl(val)}
+                    searchable
+                    searchPlaceholder="Buscar ilustración…"
+                    options={PRESET_ILLUSTRATIONS.map((img) => ({
+                      value: img.value,
+                      label: img.label,
+                    }))}
+                  />
                 </div>
 
                 <div>
@@ -2431,41 +2497,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </p>
                   </div>
 
-                  {(data.invitees ?? []).length > 0 && (
-                    <div className="p-2.5 rounded-xl bg-white/90 border border-sky-200 flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-bold text-[#3d7fb4]">
-                        Traer de tu lista de invitados:
-                      </span>
-                      <select
-                        value={pickInviteeForGroup}
-                        onChange={(e) => {
-                          const inv = (data.invitees ?? []).find(
-                            (i) => i.id === e.target.value,
-                          );
-                          if (inv) handleAddInviteeToGroupMembers(inv);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white text-xs font-semibold text-[#23394d] flex-1 min-w-[200px]"
-                      >
-                        <option value="">Selecciona un contacto ya agregado...</option>
-                        {(data.invitees ?? [])
-                          .filter((inv) => {
-                            const d = normalizePhoneDigits(inv.phoneNormalized || inv.phone);
-                            return !groupMembers.some(
-                              (m) =>
-                                m.inviteeId === inv.id ||
-                                (d.length >= 7 &&
-                                  m.phone &&
-                                  normalizePhoneDigits(m.phone) === d),
-                            );
-                          })
-                          .map((inv) => (
-                            <option key={inv.id} value={inv.id}>
-                              {inv.fullName} ({inv.phone}){inv.groupId ? ' · ya en otro grupo' : ''}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  )}
+                  <GroupInviteePicker
+                    invitees={data.invitees ?? []}
+                    groups={data.groups}
+                    currentGroupId={editingGroupId}
+                    selectedMembers={groupMembers}
+                    onAddInvitee={handleAddInviteeToGroupMembers}
+                    onAddManyInvitees={handleAddManyInviteesToGroupMembers}
+                  />
 
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                     <input
@@ -2494,26 +2533,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       placeholder="WhatsApp opcional (ej: 3001234567)"
                       className="cloud-input !min-h-[42px] text-xs tabular-nums sm:col-span-3"
                     />
-                    <select
+                    <CloudSelect
+                      size="sm"
                       value={newMemberSide}
-                      onChange={(e) => setNewMemberSide(e.target.value as FamilySide)}
-                      className="cloud-input !min-h-[42px] text-xs sm:col-span-2"
-                    >
-                      <option value="dad">Papá</option>
-                      <option value="mom">Mamá</option>
-                      <option value="both">Ambos</option>
-                      <option value="unspecified">Sin lado</option>
-                    </select>
-                    <select
+                      onChange={(val) => setNewMemberSide(val as FamilySide)}
+                      ariaLabel="Lado del integrante"
+                      className="sm:col-span-2"
+                      options={[
+                        { value: 'dad', label: 'Papá' },
+                        { value: 'mom', label: 'Mamá' },
+                        { value: 'both', label: 'Ambos' },
+                        { value: 'unspecified', label: 'Sin lado' },
+                      ]}
+                    />
+                    <CloudSelect
+                      size="sm"
                       value={newMemberRole}
-                      onChange={(e) =>
-                        setNewMemberRole(e.target.value as GroupMemberRole)
-                      }
-                      className="cloud-input !min-h-[42px] text-xs sm:col-span-1"
-                    >
-                      <option value="adult">Adulto</option>
-                      <option value="child">Niño</option>
-                    </select>
+                      onChange={(val) => setNewMemberRole(val as GroupMemberRole)}
+                      ariaLabel="Rol del integrante"
+                      className="sm:col-span-1"
+                      options={[
+                        { value: 'adult', label: 'Adulto' },
+                        { value: 'child', label: 'Niño' },
+                      ]}
+                    />
                     <button
                       type="button"
                       onClick={handleAddGroupMember}
@@ -2526,46 +2569,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   {groupMembers.length > 0 && (
                     <div className="flex flex-wrap gap-2">
-                      {groupMembers.map((member, idx) => (
-                        <div
-                          key={member.id || `${member.name}-${idx}`}
-                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-sky-200 text-xs text-[#23394d]"
-                        >
-                          <span className="font-bold">{member.name}</span>
-                          {member.phone && (
-                            <span className="text-[11px] text-[#4e677d] tabular-nums">
-                              · {member.phone}
+                      {groupMembers.map((member, idx) => {
+                        const avatarTone =
+                          member.familySide === 'mom'
+                            ? 'bg-rose-100 text-[#a53f6a] border-rose-200'
+                            : member.familySide === 'both'
+                              ? 'bg-indigo-100 text-indigo-700 border-indigo-200'
+                              : member.familySide === 'unspecified'
+                                ? 'bg-amber-50 text-[#8a5d22] border-amber-200'
+                                : 'bg-sky-100 text-[#2e6b9c] border-sky-200';
+                        return (
+                          <div
+                            key={member.id || `${member.name}-${idx}`}
+                            className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-white border border-sky-200 text-xs text-[#23394d] shadow-xs transition-colors hover:border-sky-300"
+                          >
+                            <span
+                              className={`w-6 h-6 rounded-full border text-[10px] font-bold flex items-center justify-center shrink-0 ${avatarTone}`}
+                              aria-hidden="true"
+                            >
+                              {getInviteeInitials(member.name)}
                             </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setGroupMembers((prev) =>
-                                prev.map((item, i) =>
-                                  i === idx
-                                    ? {
-                                        ...item,
-                                        role: item.role === 'adult' ? 'child' : 'adult',
-                                      }
-                                    : item,
-                                ),
-                              )
-                            }
-                            className="px-2 py-0.5 rounded-full bg-sky-50 text-[10px] font-bold text-[#3d7fb4] cursor-pointer"
-                            title="Cambiar entre Adulto y Niño/a"
-                          >
-                            {member.role === 'child' ? 'Niño/a' : 'Adulto'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveGroupMember(idx)}
-                            aria-label={`Quitar a ${member.name}`}
-                            className="text-rose-600 hover:text-rose-800 font-bold cursor-pointer"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
+                            <span className="font-bold">{member.name}</span>
+                            {member.phone && (
+                              <span className="text-[11px] text-[#4e677d] tabular-nums">
+                                · {member.phone}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGroupMembers((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? {
+                                          ...item,
+                                          role: item.role === 'adult' ? 'child' : 'adult',
+                                        }
+                                      : item,
+                                  ),
+                                )
+                              }
+                              className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#3d7fb4] cursor-pointer hover:bg-sky-100"
+                              title="Cambiar entre Adulto y Niño/a"
+                            >
+                              {member.role === 'child' ? 'Niño/a' : 'Adulto'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveGroupMember(idx)}
+                              aria-label={`Quitar a ${member.name}`}
+                              className="text-rose-600 hover:text-rose-800 font-bold cursor-pointer leading-none"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -3086,14 +3145,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
                     Tipografía burbuja para títulos
                   </label>
-                  <select
+                  <CloudSelect
                     value={fontPreset}
-                    onChange={(e) => setFontPreset(e.target.value as FontPreset)}
-                    className="cloud-input text-sm"
-                  >
-                    <option value="fredoka">Fredoka (Redondeada, muy legible)</option>
-                    <option value="baloo2">Baloo 2 (Burbuja juguetona)</option>
-                  </select>
+                    onChange={(val) => setFontPreset(val as FontPreset)}
+                    options={[
+                      { value: 'fredoka', label: 'Fredoka (Redondeada, muy legible)' },
+                      { value: 'baloo2', label: 'Baloo 2 (Burbuja juguetona)' },
+                    ]}
+                  />
                 </div>
 
                 <div>

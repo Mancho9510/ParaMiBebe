@@ -59,6 +59,23 @@ describe('Tarjeta de Calendario (Google Calendar + archivo universal .ics)', () 
     expect(buildCleanWhatsappLink('350 344 3140')).toBe('https://wa.me/573503443140');
     expect(buildCleanWhatsappLink('+573503443140')).toBe('https://wa.me/573503443140');
     expect(getCalendarLeafParts('2026-05-24T19:00:00.000Z')?.dayNumber).toBe('24');
+    expect(getCalendarLeafParts('2027-01-23T19:00:00.000Z')).toEqual({
+      monthShort: 'ENE',
+      monthFull: 'Enero',
+      dayNumber: '23',
+      year: '2027',
+      weekdayShort: 'SÁB',
+      weekdayFull: 'Sábado',
+    });
+    // Protección de zona horaria America/Bogota (UTC-5): 24 ene 01:00 UTC sigue siendo sábado 23 de enero de 2027 en Colombia
+    expect(getCalendarLeafParts('2027-01-24T01:00:00.000Z')).toEqual({
+      monthShort: 'ENE',
+      monthFull: 'Enero',
+      dayNumber: '23',
+      year: '2027',
+      weekdayShort: 'SÁB',
+      weekdayFull: 'Sábado',
+    });
   });
 
   it('genera URL de Google Calendar con 5 horas de duración, Maps, enlace corto y WhatsApp', () => {

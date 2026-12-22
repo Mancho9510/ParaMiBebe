@@ -113,6 +113,8 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
           ? parsedTarget
           : null;
 
+    const isSuperPoolMode = Boolean(group.superGroup?.shareGiftActivity);
+
     setSubmitting(true);
     try {
       const res = await fetch('/api/public/group-pools', {
@@ -129,6 +131,7 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
           initialPhone: phone,
           initialAmount: cleanInit,
           deliveryMethod: pledgeDelivery,
+          shareWithSuperGroup: isSuperPoolMode,
         }),
       });
       const json = (await res.json()) as { error?: string; pool?: PublicGroupPool };
@@ -140,7 +143,11 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
       setPoolTitle('');
       setPoolNote('');
       if (json.pool) setSelectedPoolId(json.pool.id);
-      setFeedbackMsg('¡Vaquita grupal creada! Ya puedes compartirla en el chat de tu grupo.');
+      setFeedbackMsg(
+        isSuperPoolMode
+          ? `¡Vaquita creada para ${group.superGroup!.name}! Ya pueden sumarse desde cualquier familia.`
+          : '¡Vaquita grupal creada! Ya puedes compartirla en el chat de tu grupo.',
+      );
       await onRefreshData();
     } catch {
       setErrorMsg('Error de conexión al crear la vaquita.');
@@ -200,9 +207,15 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
     }
   };
 
+  const isSuperPoolMode = Boolean(group.superGroup?.shareGiftActivity);
+  const scopeTitle = isSuperPoolMode
+    ? `Vaquita de la Súper Familia · ${group.superGroup!.name}`
+    : `Vaquita Grupal · ${group.groupName}`;
+
   const buildGroupShareWhatsappLink = (pool: PublicGroupPool) => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const link = `${origin}/invitacion/${encodeURIComponent(group.slug)}`;
+    const targetSlug = isSuperPoolMode ? group.superGroup!.slug : group.slug;
+    const link = `${origin}/invitacion/${encodeURIComponent(targetSlug)}`;
     const participantsText =
       pool.pledges.length > 0
         ? pool.pledges.map((pl) => `• ${pl.firstName}: ${formatCop(pl.amount)}`).join('\n')
@@ -211,8 +224,12 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
       ? `Meta sugerida: ${formatCop(pool.targetAmount)} (llevamos ${formatCop(pool.totalAmount)})`
       : `Llevamos reunido: ${formatCop(pool.totalAmount)} (aporte libre)`;
 
+    const greetingLine = isSuperPoolMode
+      ? `¡Hola ${group.superGroup!.name}!`
+      : `¡Hola equipo ${group.groupName}!`;
+
     const text = [
-      `¡Hola equipo ${group.groupName}!`,
+      greetingLine,
       `Armamos una vaquita para el Baby Shower de ${settings.babyName}:`,
       `*${pool.title}*`,
       targetLabel,
@@ -229,10 +246,12 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
         <div>
           <p className="text-xs sm:text-sm font-bold text-[#23394d] flex items-center gap-1.5">
             <HandCoins className="w-4 h-4 text-[#d8a35d]" />
-            <span>Vaquita Grupal · {group.groupName}</span>
+            <span>{scopeTitle}</span>
           </p>
           <p className="text-xs text-[#4e677d] mt-1 leading-relaxed">
-            Como son un grupo cercano, pueden coordinar entre ustedes un regalo especial o una vaquita libre con el monto que cada uno desee aportar.
+            {isSuperPoolMode
+              ? 'Todas las familias de este súper grupo comparten esta vaquita para coordinar juntas un regalo especial o una meta libre.'
+              : 'Como son un grupo cercano, pueden coordinar entre ustedes un regalo especial o una vaquita libre con el monto que cada uno desee aportar.'}
           </p>
         </div>
 
@@ -409,9 +428,16 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
             <div className="p-4 rounded-2xl bg-white/95 border border-sky-200 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h4 className="font-storybook text-xl font-bold text-[#23394d]">
-                    {selectedPool.title}
-                  </h4>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="font-storybook text-xl font-bold text-[#23394d]">
+                      {selectedPool.title}
+                    </h4>
+                    {selectedPool.scopeLabel && (
+                      <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
+                        Súper Familia: {selectedPool.scopeLabel}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-[#6c8499]">
                     Iniciada por {selectedPool.createdByFirstName}
                     {selectedPool.note ? ` · ${selectedPool.note}` : ''}
@@ -443,7 +469,7 @@ export const GroupPoolSection: React.FC<GroupPoolSectionProps> = ({
                 <p className="text-xs font-bold text-[#3d7fb4] flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
                   <span>
-                    Participantes de {group.groupName} ({selectedPool.pledges.length}):
+                    Participantes de {selectedPool.scopeLabel || group.groupName} ({selectedPool.pledges.length}):
                   </span>
                 </p>
                 {selectedPool.pledges.length === 0 ? (

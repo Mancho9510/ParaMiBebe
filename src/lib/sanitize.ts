@@ -18,7 +18,11 @@ import type {
   PublicGroupGreeting,
   PublicGroupMemberStatus,
   PublicGroupPool,
+  PublicSuperGroupContext,
+  PublicSuperGroupFamilySummary,
+  PublicSuperGroupLanding,
   PublicWish,
+  SuperGroup,
 } from './types';
 
 function extractCompanionFirstNames(notes: string | null): string[] {
@@ -32,6 +36,86 @@ function firstNameOnly(raw: string | null | undefined, fallback = 'Invitado'): s
   return first || fallback;
 }
 
+function buildPublicSuperGroupFamilySummary(
+  family: InvitationGroup,
+  state: DatabaseState,
+  shareAttendees: boolean,
+  includeMemberFirstNames: boolean,
+): PublicSuperGroupFamilySummary {
+  const slugLower = family.slug.toLowerCase();
+  const isOpenGroup = Boolean(family.isOpenGroup);
+  const maxSeatsPerRsvp = Math.max(1, family.maxSeatsPerRsvp ?? 2);
+  const reservedSeats = getEffectiveGroupSeats(family);
+  const seatBearingRsvps = state.rsvps.filter(
+    (r) => r.groupSlug?.toLowerCase() === slugLower && isSeatBearingAttendance(r),
+  );
+  const confirmedSeatsCount = seatBearingRsvps.reduce(
+    (sum, r) => sum + Math.max(0, r.adultsCount + r.childrenCount),
+    0,
+  );
+
+  const canShareNames = shareAttendees && (!isOpenGroup || Boolean(family.showGroupAttendees));
+  const confirmedFirstNames: string[] = [];
+  if (canShareNames) {
+    const seen = new Set<string>();
+    for (const r of seatBearingRsvps) {
+      const candidates = [
+        firstNameOnly(r.guestName, 'Familiar'),
+        ...extractCompanionFirstNames(r.companionsNotes),
+      ];
+      for (const name of candidates) {
+        const key = name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          confirmedFirstNames.push(name);
+        }
+      }
+    }
+  }
+
+  const memberFirstNames =
+    includeMemberFirstNames && shareAttendees && !isOpenGroup
+      ? (family.members ?? []).map((m) => firstNameOnly(m.name, 'Familiar'))
+      : undefined;
+
+  return {
+    slug: family.slug,
+    groupName: family.groupName,
+    customMessage: family.customMessage,
+    reservedSeats,
+    confirmedSeatsCount,
+    remainingSeats: isOpenGroup
+      ? maxSeatsPerRsvp
+      : Math.max(0, reservedSeats - confirmedSeatsCount),
+    isOpenGroup,
+    maxSeatsPerRsvp,
+    confirmedFirstNames,
+    ...(memberFirstNames ? { memberFirstNames } : {}),
+  };
+}
+
+function buildPublicSuperGroupLanding(
+  superGroup: SuperGroup,
+  state: DatabaseState,
+): PublicSuperGroupLanding {
+  const families = state.groups
+    .filter((g) => g.superGroupId === superGroup.id)
+    .sort((a, b) => a.groupName.localeCompare(b.groupName, 'es'))
+    .map((g) =>
+      buildPublicSuperGroupFamilySummary(g, state, Boolean(superGroup.shareAttendees), true),
+    );
+
+  return {
+    id: superGroup.id,
+    slug: superGroup.slug,
+    name: superGroup.name,
+    customMessage: superGroup.customMessage,
+    shareAttendees: Boolean(superGroup.shareAttendees),
+    shareGiftActivity: Boolean(superGroup.shareGiftActivity),
+    families,
+  };
+}
+
 function buildPublicGroupGreeting(
   group: InvitationGroup,
   state: DatabaseState,
@@ -41,8 +125,17 @@ function buildPublicGroupGreeting(
     (r) => r.groupSlug?.toLowerCase() === groupSlugLower,
   );
 
+  const superGroup = group.superGroupId
+    ? (state.superGroups ?? []).find((sg) => sg.id === group.superGroupId) ?? null
+    : null;
+  const siblingGroups = superGroup
+    ? state.groups.filter((g) => g.superGroupId === superGroup.id)
+    : [];
+  const siblingSlugs = new Set(siblingGroups.map((g) => g.slug.toLowerCase()));
+  const shareSuperGifts = Boolean(superGroup?.shareGiftActivity);
+
   const showAttendees = Boolean(group.showGroupAttendees);
-  const showGiftActivity = Boolean(group.showGroupGiftActivity);
+  const showGiftActivity = Boolean(group.showGroupGiftActivity || shareSuperGifts);
   const isOpenGroup = Boolean(group.isOpenGroup);
   const maxSeatsPerRsvp = Math.max(1, group.maxSeatsPerRsvp ?? 2);
 
@@ -121,27 +214,62 @@ function buildPublicGroupGreeting(
         };
       });
 
-  // Privacidad estricta: solo los aportes de ESTE mismo grupo si el toggle está activado
+  // Privacidad estricta: solo aportes de este grupo o, si el Súper Grupo comparte actividad, de sus familias hermanas
   const groupGiftActivity: Record<string, PublicGroupGiftContributor[]> = {};
   if (showGiftActivity) {
-    const groupRsvpIds = new Set(groupRsvps.map((r) => r.id));
-    for (const contrib of state.contributions) {
-      if (!contrib.rsvpId || !groupRsvpIds.has(contrib.rsvpId)) continue;
-      if (!groupGiftActivity[contrib.giftId]) {
-        groupGiftActivity[contrib.giftId] = [];
+    if (superGroup && shareSuperGifts) {
+      const groupNameBySlug = new Map(
+        siblingGroups.map((g) => [g.slug.toLowerCase(), g.groupName]),
+      );
+      const rsvpFamilyName = new Map<string, string>();
+      for (const r of state.rsvps) {
+        const s = r.groupSlug?.toLowerCase();
+        if (s && siblingSlugs.has(s)) {
+          rsvpFamilyName.set(r.id, groupNameBySlug.get(s) ?? '');
+        }
       }
-      groupGiftActivity[contrib.giftId].push({
-        firstName: firstNameOnly(contrib.contributorName, 'Compañero'),
-        amount: Math.max(0, Number(contrib.amount) || 0),
-        createdAt: contrib.createdAt,
-      });
+      for (const contrib of state.contributions) {
+        if (!contrib.rsvpId || !rsvpFamilyName.has(contrib.rsvpId)) continue;
+        if (!groupGiftActivity[contrib.giftId]) {
+          groupGiftActivity[contrib.giftId] = [];
+        }
+        const famName = rsvpFamilyName.get(contrib.rsvpId) || null;
+        groupGiftActivity[contrib.giftId].push({
+          firstName: firstNameOnly(contrib.contributorName, 'Familiar'),
+          amount: Math.max(0, Number(contrib.amount) || 0),
+          ...(famName ? { familyName: famName } : {}),
+          createdAt: contrib.createdAt,
+        });
+      }
+    } else {
+      const groupRsvpIds = new Set(groupRsvps.map((r) => r.id));
+      for (const contrib of state.contributions) {
+        if (!contrib.rsvpId || !groupRsvpIds.has(contrib.rsvpId)) continue;
+        if (!groupGiftActivity[contrib.giftId]) {
+          groupGiftActivity[contrib.giftId] = [];
+        }
+        groupGiftActivity[contrib.giftId].push({
+          firstName: firstNameOnly(contrib.contributorName, 'Compañero'),
+          amount: Math.max(0, Number(contrib.amount) || 0),
+          createdAt: contrib.createdAt,
+        });
+      }
     }
   }
 
-  // Vaquitas grupales: únicamente de ESTE grupo y solo si showGroupGiftActivity === true
+  // Vaquitas grupales: de este grupo o compartidas dentro del Súper Grupo
   const groupPools: PublicGroupPool[] = showGiftActivity
     ? (state.groupPools ?? [])
-        .filter((p) => p.isActive && p.groupSlug.toLowerCase() === groupSlugLower)
+        .filter((p) => {
+          if (!p.isActive) return false;
+          if (superGroup && shareSuperGifts) {
+            return (
+              p.superGroupId === superGroup.id ||
+              siblingSlugs.has(p.groupSlug.toLowerCase())
+            );
+          }
+          return p.groupSlug.toLowerCase() === groupSlugLower;
+        })
         .map((pool) => {
           const pledges = (state.groupPoolPledges ?? [])
             .filter((pl) => pl.poolId === pool.id)
@@ -153,8 +281,14 @@ function buildPublicGroupGreeting(
               createdAt: pl.createdAt,
             }));
           const totalAmount = pledges.reduce((sum, pl) => sum + pl.amount, 0);
+          const isSuperPool =
+            Boolean(superGroup && shareSuperGifts) &&
+            (pool.superGroupId === superGroup?.id ||
+              siblingSlugs.has(pool.groupSlug.toLowerCase()));
           return {
             id: pool.id,
+            superGroupId: pool.superGroupId ?? null,
+            scopeLabel: isSuperPool && superGroup ? superGroup.name : null,
             groupSlug: pool.groupSlug,
             giftId: pool.giftId,
             title: pool.title,
@@ -167,6 +301,28 @@ function buildPublicGroupGreeting(
           };
         })
     : [];
+
+  const superGroupContext: PublicSuperGroupContext | null = superGroup
+    ? {
+        id: superGroup.id,
+        slug: superGroup.slug,
+        name: superGroup.name,
+        customMessage: superGroup.customMessage,
+        shareAttendees: Boolean(superGroup.shareAttendees),
+        shareGiftActivity: Boolean(superGroup.shareGiftActivity),
+        siblingFamilies: siblingGroups
+          .filter((g) => g.id !== group.id)
+          .sort((a, b) => a.groupName.localeCompare(b.groupName, 'es'))
+          .map((g) =>
+            buildPublicSuperGroupFamilySummary(
+              g,
+              state,
+              Boolean(superGroup.shareAttendees),
+              false,
+            ),
+          ),
+      }
+    : null;
 
   return {
     slug: group.slug,
@@ -185,6 +341,7 @@ function buildPublicGroupGreeting(
     confirmedEntries: showAttendees ? allEntries : [],
     groupGiftActivity,
     groupPools,
+    superGroup: superGroupContext,
   };
 }
 
@@ -262,6 +419,7 @@ export function sanitizeGiftForPublic(
 export function sanitizeBootstrapForPublic(
   state: DatabaseState,
   matchedGroup: InvitationGroup | null,
+  matchedSuperGroup: SuperGroup | null = null,
 ): PublicBootstrapPayload {
   const activeGifts = state.gifts
     .filter((g) => g.isActive)
@@ -305,6 +463,10 @@ export function sanitizeBootstrapForPublic(
       updatedAt: state.settings.updatedAt,
     },
     group: matchedGroup ? buildPublicGroupGreeting(matchedGroup, state) : null,
+    superGroupLanding:
+      !matchedGroup && matchedSuperGroup
+        ? buildPublicSuperGroupLanding(matchedSuperGroup, state)
+        : null,
     gifts: activeGifts,
     wishes,
     stats: {

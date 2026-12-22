@@ -10,6 +10,7 @@ import {
   resolveAlphabetGlyph,
   type AlphabetFolder,
 } from './alphabet-sprites';
+import { getCalendarLeafParts } from './calendar';
 import { formatEventDate } from './format';
 import type { BalloonStyle, FontPreset, PublicBootstrapPayload, ThemeVariant } from './types';
 
@@ -382,16 +383,22 @@ export async function renderOgInvitationImage(
   ]);
   const palette = getCardPalette(theme);
 
+  const superLanding = !group ? bootstrap.superGroupLanding ?? null : null;
   const recipientLabel = guestOverride?.trim()
     ? guestOverride.trim()
-    : group?.groupName?.trim() || '';
+    : group?.groupName?.trim() || superLanding?.name?.trim() || '';
 
   const badgeText = recipientLabel
     ? `INVITACIÓN ESPECIAL PARA · ${recipientLabel.toUpperCase()}`
     : 'INVITACIÓN DE BABY SHOWER';
 
-  const phrase = (group?.customMessage || settings.invitationPhrase).trim();
+  const phrase = (
+    group?.customMessage ||
+    superLanding?.customMessage ||
+    settings.invitationPhrase
+  ).trim();
   const formattedDate = formatEventDate(settings.eventDate);
+  const leaf = getCalendarLeafParts(settings.eventDate);
   const locationLine = [settings.locationName, settings.locationAddress]
     .filter(Boolean)
     .join(' — ');
@@ -566,9 +573,9 @@ export async function renderOgInvitationImage(
                 style={{
                   display: 'flex',
                   fontSize: `${phraseSize}px`,
-                  lineHeight: 1.32,
+                  lineHeight: 1.28,
                   color: palette.inkSoft,
-                  marginBottom: '8px',
+                  marginBottom: '6px',
                   fontWeight: 500,
                 }}
               >
@@ -581,7 +588,7 @@ export async function renderOgInvitationImage(
                   fontSize: `${parentsSize}px`,
                   fontWeight: 700,
                   color: palette.accent,
-                  marginBottom: '12px',
+                  marginBottom: '10px',
                 }}
               >
                 {parentsLine}
@@ -590,25 +597,140 @@ export async function renderOgInvitationImage(
               <div
                 style={{
                   display: 'flex',
-                  flexDirection: 'column',
-                  gap: '4px',
-                  padding: '10px 16px',
-                  borderRadius: '16px',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: '16px',
+                  padding: '10px 14px',
+                  borderRadius: '18px',
                   background: palette.pillBg,
-                  border: `1.5px solid ${palette.pillBorder}`,
+                  border: `2px solid ${palette.pillBorder}`,
                   color: palette.pillText,
                   width: '100%',
-                  marginBottom: '12px',
+                  marginBottom: '10px',
                 }}
               >
-                <div style={{ display: 'flex', fontSize: '15px', fontWeight: 700 }}>
-                  {dateLine}
-                </div>
-                {locationLine ? (
-                  <div style={{ display: 'flex', fontSize: '14px', fontWeight: 500 }}>
-                    {locationLine}
+                {leaf ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      width: '92px',
+                      borderRadius: '14px',
+                      overflow: 'hidden',
+                      background: '#ffffff',
+                      border: `2px solid ${palette.badgeBorder}`,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        width: '100%',
+                        justifyContent: 'center',
+                        padding: '3px 4px',
+                        background: palette.ctaGradient,
+                        color: '#ffffff',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        letterSpacing: '0.06em',
+                      }}
+                    >
+                      {leaf.monthFull.toUpperCase()}
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        fontFamily: displayFont,
+                        fontSize: '32px',
+                        fontWeight: 700,
+                        lineHeight: 1.05,
+                        color: palette.ink,
+                        padding: '4px 0',
+                      }}
+                    >
+                      {leaf.dayNumber}
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        width: '100%',
+                        justifyContent: 'center',
+                        padding: '2px 4px',
+                        background: palette.badgeBg,
+                        color: palette.accent,
+                        fontSize: '14px',
+                        fontWeight: 700,
+                        letterSpacing: '0.08em',
+                      }}
+                    >
+                      {leaf.year}
+                    </div>
                   </div>
                 ) : null}
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '3px',
+                    flex: 1,
+                  }}
+                >
+                  {leaf ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: '8px',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: displayFont,
+                          fontSize: '22px',
+                          fontWeight: 700,
+                          color: palette.ink,
+                          lineHeight: 1.15,
+                        }}
+                      >
+                        {`${leaf.weekdayFull} ${leaf.dayNumber} de ${leaf.monthFull}`}
+                      </span>
+                      <span
+                        style={{
+                          display: 'flex',
+                          padding: '2px 10px',
+                          borderRadius: '8px',
+                          background: palette.ctaGradient,
+                          color: '#ffffff',
+                          fontFamily: displayFont,
+                          fontSize: '18px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {leaf.year}
+                      </span>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', fontSize: '18px', fontWeight: 700, color: palette.ink }}>
+                      {dateLine}
+                    </div>
+                  )}
+
+                  {leaf && settings.eventTimeLabel ? (
+                    <div style={{ display: 'flex', fontSize: '17px', fontWeight: 700, color: palette.accent }}>
+                      {`Hora: ${settings.eventTimeLabel}`}
+                    </div>
+                  ) : null}
+
+                  {locationLine ? (
+                    <div style={{ display: 'flex', fontSize: '14px', fontWeight: 600, color: palette.inkSoft }}>
+                      {locationLine}
+                    </div>
+                  ) : null}
+                </div>
               </div>
 
               <div
@@ -675,16 +797,22 @@ export async function renderFullInvitationCard(
   });
   const qrDataUri = `data:image/svg+xml;base64,${Buffer.from(qrSvg, 'utf8').toString('base64')}`;
 
+  const superLanding = !group ? bootstrap.superGroupLanding ?? null : null;
   const recipientLabel = guestOverride?.trim()
     ? guestOverride.trim()
-    : group?.groupName?.trim() || '';
+    : group?.groupName?.trim() || superLanding?.name?.trim() || '';
 
   const badgeText = recipientLabel
     ? `PARA: ${recipientLabel.toUpperCase()}`
     : 'INVITACIÓN ESPECIAL DE BABY SHOWER';
 
-  const phrase = (group?.customMessage || settings.invitationPhrase).trim();
+  const phrase = (
+    group?.customMessage ||
+    superLanding?.customMessage ||
+    settings.invitationPhrase
+  ).trim();
   const formattedDate = formatEventDate(settings.eventDate);
+  const leaf = getCalendarLeafParts(settings.eventDate);
   const dateLine = formattedDate
     ? [formattedDate, settings.eventTimeLabel].filter(Boolean).join(' · ')
     : 'Fecha y hora muy pronto por confirmar';
@@ -962,21 +1090,118 @@ export async function renderFullInvitationCard(
                     color: palette.ink,
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                    <span
-                      style={{
-                        fontSize: '14px',
-                        fontWeight: 700,
-                        color: palette.goldText,
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
-                      }}
-                    >
-                      Cuándo nos vemos
-                    </span>
-                    <span style={{ fontSize: '21px', fontWeight: 700, color: palette.ink }}>
-                      {dateLine}
-                    </span>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: '16px',
+                    }}
+                  >
+                    {leaf ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          width: '96px',
+                          borderRadius: '16px',
+                          overflow: 'hidden',
+                          background: '#ffffff',
+                          border: `2px solid ${palette.badgeBorder}`,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            width: '100%',
+                            justifyContent: 'center',
+                            padding: '4px 6px',
+                            background: palette.ctaGradient,
+                            color: '#ffffff',
+                            fontSize: '13px',
+                            fontWeight: 700,
+                            letterSpacing: '0.06em',
+                          }}
+                        >
+                          {leaf.monthFull.toUpperCase()}
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'center',
+                            fontFamily: displayFont,
+                            fontSize: '38px',
+                            fontWeight: 700,
+                            lineHeight: 1.05,
+                            color: palette.ink,
+                            padding: '5px 0',
+                          }}
+                        >
+                          {leaf.dayNumber}
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            width: '100%',
+                            justifyContent: 'center',
+                            padding: '3px 6px',
+                            background: palette.badgeBg,
+                            color: palette.accent,
+                            fontSize: '16px',
+                            fontWeight: 700,
+                            letterSpacing: '0.08em',
+                          }}
+                        >
+                          {leaf.year}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+                      <span
+                        style={{
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          color: palette.goldText,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.06em',
+                        }}
+                      >
+                        Cuándo nos vemos
+                      </span>
+                      {leaf ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <span
+                            style={{
+                              fontFamily: displayFont,
+                              fontSize: '26px',
+                              fontWeight: 700,
+                              color: palette.ink,
+                              lineHeight: 1.15,
+                            }}
+                          >
+                            {`${leaf.weekdayFull} ${leaf.dayNumber} de ${leaf.monthFull} de ${leaf.year}`}
+                          </span>
+                          {settings.eventTimeLabel ? (
+                            <span
+                              style={{
+                                fontSize: '21px',
+                                fontWeight: 700,
+                                color: palette.accent,
+                              }}
+                            >
+                              {`Hora: ${settings.eventTimeLabel}`}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: '21px', fontWeight: 700, color: palette.ink }}>
+                          {dateLine}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>

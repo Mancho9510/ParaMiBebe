@@ -1,3 +1,4 @@
+import { EVENT_TIME_ZONE } from './format';
 import type { PublicEventSettings } from './types';
 
 export const EVENT_DURATION_HOURS = 5;
@@ -5,8 +6,11 @@ export const EVENT_REMINDER_DAYS = [15, 7, 1] as const;
 
 export interface CalendarLeafParts {
   monthShort: string;
+  monthFull: string;
   dayNumber: string;
+  year: string;
   weekdayShort: string;
+  weekdayFull: string;
 }
 
 function formatUtcTimestamp(date: Date): string {
@@ -82,19 +86,49 @@ export function buildCalendarDescription(params: {
   return lines.join('\n');
 }
 
+function capitalizeWord(value: string): string {
+  const clean = value.replace(/\./g, '').trim();
+  if (!clean) return '';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
 export function getCalendarLeafParts(isoDate: string | null): CalendarLeafParts | null {
   if (!isoDate) return null;
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) return null;
 
-  const monthRaw = new Intl.DateTimeFormat('es-CO', { month: 'short' }).format(date);
-  const weekdayRaw = new Intl.DateTimeFormat('es-CO', { weekday: 'short' }).format(date);
-  const dayNumber = new Intl.DateTimeFormat('es-CO', { day: 'numeric' }).format(date);
+  const monthRaw = new Intl.DateTimeFormat('es-CO', {
+    month: 'short',
+    timeZone: EVENT_TIME_ZONE,
+  }).format(date);
+  const monthFullRaw = new Intl.DateTimeFormat('es-CO', {
+    month: 'long',
+    timeZone: EVENT_TIME_ZONE,
+  }).format(date);
+  const weekdayRaw = new Intl.DateTimeFormat('es-CO', {
+    weekday: 'short',
+    timeZone: EVENT_TIME_ZONE,
+  }).format(date);
+  const weekdayFullRaw = new Intl.DateTimeFormat('es-CO', {
+    weekday: 'long',
+    timeZone: EVENT_TIME_ZONE,
+  }).format(date);
+  const dayNumber = new Intl.DateTimeFormat('es-CO', {
+    day: 'numeric',
+    timeZone: EVENT_TIME_ZONE,
+  }).format(date);
+  const year = new Intl.DateTimeFormat('es-CO', {
+    year: 'numeric',
+    timeZone: EVENT_TIME_ZONE,
+  }).format(date);
 
   return {
     monthShort: monthRaw.replace(/\./g, '').trim().slice(0, 3).toUpperCase(),
+    monthFull: capitalizeWord(monthFullRaw),
     dayNumber: dayNumber.trim(),
+    year: year.trim(),
     weekdayShort: weekdayRaw.replace(/\./g, '').trim().slice(0, 3).toUpperCase(),
+    weekdayFull: capitalizeWord(weekdayFullRaw),
   };
 }
 

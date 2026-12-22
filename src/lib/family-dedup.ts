@@ -1,6 +1,7 @@
 import type {
   FamilyConflictCode,
   FamilySide,
+  GiftMode,
   GroupMemberRole,
   InvitationGroup,
   InviteeRecord,
@@ -10,6 +11,20 @@ import type {
 } from './types';
 
 const NAME_CONNECTORS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y']);
+const GUEST_VERIFY_TITLE_STOPWORDS = new Set([
+  'tia',
+  'tio',
+  'abuela',
+  'abuelo',
+  'prima',
+  'primo',
+  'familia',
+  'fam',
+  'don',
+  'dona',
+  'sr',
+  'sra',
+]);
 const FAMILY_ALREADY_COUNTED_NOTE = 'cupo ya contado por un familiar del grupo';
 
 export interface ClientNameOverlapResult {
@@ -96,6 +111,55 @@ export function namesLikelyMatch(nameA: string, nameB: string): boolean {
   const restA = tokensA.slice(1);
   const restB = tokensB.slice(1);
   return restA.some((ta) => restB.some((tb) => tokensMatch(ta, tb)));
+}
+
+export function guestNameVerifiesMatch(inputName: string, storedName: string): boolean {
+  if (!inputName.trim() || !storedName.trim()) return false;
+  if (namesLikelyMatch(inputName, storedName)) return true;
+
+  const filterSignificant = (raw: string) =>
+    extractNameTokens(raw).filter(
+      (token) => token.length >= 3 && !GUEST_VERIFY_TITLE_STOPWORDS.has(token),
+    );
+
+  const inputTokens = filterSignificant(inputName);
+  const storedTokens = filterSignificant(storedName);
+  if (inputTokens.length === 0 || storedTokens.length === 0) return false;
+
+  return inputTokens.some((ta) => storedTokens.some((tb) => tokensMatch(ta, tb)));
+}
+
+export function parseStoredCustomGiftNote(
+  rawNote: string | null | undefined,
+  giftMode: GiftMode,
+): { cleanNote: string; includeEnvelope: boolean } {
+  const parts = (rawNote ?? '')
+    .split(/\s*·\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  let foundEnvelopeMarker = false;
+  const userParts: string[] = [];
+
+  for (const part of parts) {
+    const norm = normalizePersonName(part);
+    if (
+      norm === 'tambien participara con lluvia de sobres' ||
+      norm === 'lluvia de sobres'
+    ) {
+      foundEnvelopeMarker = true;
+      continue;
+    }
+    if (norm.startsWith('sobrante de ')) {
+      continue;
+    }
+    userParts.push(part);
+  }
+
+  return {
+    cleanNote: userParts.join(' · '),
+    includeEnvelope: giftMode === 'envelope' || foundEnvelopeMarker,
+  };
 }
 
 export function normalizePhoneDigits(raw: string): string {

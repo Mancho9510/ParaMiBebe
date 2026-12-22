@@ -42,6 +42,7 @@ import type {
   InviteeRecord,
   InviteStatus,
   PrivateRsvp,
+  SuperGroup,
 } from '@/lib/types';
 import { CloudSelect } from './CloudSelect';
 import { getInviteeInitials } from './GroupInviteePicker';
@@ -49,6 +50,7 @@ import { getInviteeInitials } from './GroupInviteePicker';
 interface AdminInviteesTabProps {
   invitees: InviteeRecord[];
   groups: InvitationGroup[];
+  superGroups?: SuperGroup[];
   rsvps: PrivateRsvp[];
   settings: EventSettings;
   origin: string;
@@ -129,6 +131,7 @@ function formatQuickAddPhone(raw: string): { normalized: string; digits: string 
 export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   invitees,
   groups,
+  superGroups = [],
   rsvps,
   settings,
   origin,
@@ -142,6 +145,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
   const [rsvpFilter, setRsvpFilter] = useState<
     'all' | 'confirmed' | 'pending' | 'sent_pending'
   >('all');
+  const [superGroupFilter, setSuperGroupFilter] = useState<string>('all');
   const [showOnlyDuplicates, setShowOnlyDuplicates] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -287,6 +291,14 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
       if (showOnlyDuplicates && !duplicateBasisByInviteeId.has(inv.id)) return false;
       if (sideFilter !== 'all' && inv.familySide !== sideFilter) return false;
       if (statusFilter !== 'all' && inv.inviteStatus !== statusFilter) return false;
+      if (superGroupFilter !== 'all') {
+        const grp = inv.groupId ? groupMap.get(inv.groupId) : undefined;
+        if (superGroupFilter === 'none') {
+          if (grp?.superGroupId) return false;
+        } else if (grp?.superGroupId !== superGroupFilter) {
+          return false;
+        }
+      }
       if (rsvpFilter !== 'all') {
         const match = rsvpMatchMap.get(inv.id);
         const isConfirmed =
@@ -316,6 +328,7 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
     duplicateBasisByInviteeId,
     sideFilter,
     statusFilter,
+    superGroupFilter,
     rsvpFilter,
     rsvpMatchMap,
     searchQuery,
@@ -1440,6 +1453,25 @@ export const AdminInviteesTab: React.FC<AdminInviteesTabProps> = ({
               {r.label}
             </button>
           ))}
+
+          {superGroups.length > 0 && (
+            <>
+              <span className="mx-1 text-sky-200">|</span>
+              <div className="min-w-[190px]">
+                <CloudSelect
+                  size="sm"
+                  value={superGroupFilter}
+                  onChange={setSuperGroupFilter}
+                  ariaLabel="Filtrar por Súper Grupo"
+                  options={[
+                    { value: 'all', label: 'Súper Grupo: Todos' },
+                    { value: 'none', label: 'Sin súper grupo' },
+                    ...superGroups.map((sg) => ({ value: sg.id, label: sg.name })),
+                  ]}
+                />
+              </div>
+            </>
+          )}
 
           {duplicates.length > 0 && (
             <>

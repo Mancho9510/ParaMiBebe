@@ -171,3 +171,88 @@ export function getSessionCookieOptions() {
     maxAge: SESSION_TTL_SECONDS,
   };
 }
+
+const GUEST_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 180; // 180 días
+
+function getGuestTokenSecret(isProd = process.env.NODE_ENV === 'production'): string | null {
+  const configured =
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.SUPABASE_SECRET_KEY?.trim() ||
+    '';
+  if (configured.length >= 16) {
+    return configured;
+  }
+  if (isProd) {
+    return null;
+  }
+  return crypto
+    .createHash('sha256')
+    .update(`bebe-gabriel-guest-dev-secret:${process.cwd()}`)
+    .digest('hex');
+}
+
+export function createGuestRsvpToken(
+  rsvpId: string,
+  phoneDigits: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+  isProd = process.env.NODE_ENV === 'production',
+): string {
+  const secret = getGuestTokenSecret(isProd);
+  if (!secret) {
+    throw new Error('SESSION_SECRET o clave de Supabase debe estar configurada en producción.');
+  }
+  const exp = nowSeconds + GUEST_TOKEN_TTL_SECONDS;
+  const payload = `guest-rsvp-v1:${rsvpId}:${exp}:${phoneDigits}`;
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('hex');
+  return `${rsvpId}.${exp}.${signature}`;
+}
+
+export function parseGuestRsvpTokenId(token: string | null | undefined): string | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 3) return null;
+  const [rsvpId, expRaw, signature] = parts;
+  if (!rsvpId || !expRaw || !signature) return null;
+  const exp = Number(expRaw);
+  if (!Number.isFinite(exp)) return null;
+  return rsvpId;
+}
+
+export function verifyGuestRsvpToken(
+  token: string | null | undefined,
+  expectedRsvpId: string,
+  expectedPhoneDigits: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+  isProd = process.env.NODE_ENV === 'production',
+): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const secret = getGuestTokenSecret(isProd);
+  if (!secret) return false;
+
+  const parts = token.trim().split('.');
+  if (parts.length !== 3) return false;
+
+  const [rsvpId, expRaw, signature] = parts;
+  if (!rsvpId || !expRaw || !signature) return false;
+  if (rsvpId !== expectedRsvpId) return false;
+
+  const exp = Number(expRaw);
+  if (!Number.isFinite(exp) || exp < nowSeconds) return false;
+
+  const payload = `guest-rsvp-v1:${rsvpId}:${expRaw}:${expectedPhoneDigits}`;
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(signature, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length) return false;
+
+  return crypto.timingSafeEqual(sigBuf, expectedBuf);
+}
+

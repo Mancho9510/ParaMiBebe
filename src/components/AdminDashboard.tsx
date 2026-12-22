@@ -61,6 +61,7 @@ import type {
   InviteStatus,
   PrivateRsvp,
   PublicWish,
+  SuperGroup,
   ThemeVariant,
 } from '@/lib/types';
 import { AdminInviteesTab } from './AdminInviteesTab';
@@ -143,6 +144,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [groupMaxPerRsvp, setGroupMaxPerRsvp] = useState('2');
   const [groupShowAttendees, setGroupShowAttendees] = useState(false);
   const [groupShowGiftActivity, setGroupShowGiftActivity] = useState(false);
+  const [groupSuperGroupId, setGroupSuperGroupId] = useState('');
   const [groupMembers, setGroupMembers] = useState<
     Array<{
       id?: string;
@@ -163,6 +165,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     inviteeId: string;
   } | null>(null);
   const [deleteRemovedInviteeIds, setDeleteRemovedInviteeIds] = useState<string[]>([]);
+
+  // Formulario y filtros de Súper Grupos (Súper Familias)
+  const [editingSuperGroupId, setEditingSuperGroupId] = useState<string | null>(null);
+  const [sgName, setSgName] = useState('');
+  const [sgSlug, setSgSlug] = useState('');
+  const [sgMessage, setSgMessage] = useState('');
+  const [sgShareAttendees, setSgShareAttendees] = useState(true);
+  const [sgShareGiftActivity, setSgShareGiftActivity] = useState(true);
+  const [sgSelectedGroupIds, setSgSelectedGroupIds] = useState<string[]>([]);
+  const [savingSuperGroup, setSavingSuperGroup] = useState(false);
+  const [groupsSuperGroupFilter, setGroupsSuperGroupFilter] = useState<string>('all');
+  const [guestsSuperGroupFilter, setGuestsSuperGroupFilter] = useState<string>('all');
 
   // Control y edición de invitados / cruces (Capa D)
   const [guestsSubView, setGuestsSubView] = useState<'rsvps' | 'roster'>('rsvps');
@@ -341,13 +355,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return detectAdminDuplicateWarnings(data.rsvps, data.groups);
   }, [data]);
 
+  const selectedGuestsSuperGroupSlugs = useMemo(() => {
+    if (!data || guestsSuperGroupFilter === 'all') return null;
+    if (guestsSuperGroupFilter === 'none') {
+      return new Set(
+        data.groups
+          .filter((g) => !g.superGroupId)
+          .map((g) => g.slug.toLowerCase()),
+      );
+    }
+    return new Set(
+      data.groups
+        .filter((g) => g.superGroupId === guestsSuperGroupFilter)
+        .map((g) => g.slug.toLowerCase()),
+    );
+  }, [data, guestsSuperGroupFilter]);
+
+  const matchesGuestsSuperGroup = (groupSlug?: string | null, groupId?: string | null) => {
+    if (!data || guestsSuperGroupFilter === 'all') return true;
+    const grp = groupId
+      ? data.groups.find((g) => g.id === groupId)
+      : groupSlug
+        ? data.groups.find((g) => g.slug.toLowerCase() === groupSlug.toLowerCase())
+        : undefined;
+    if (guestsSuperGroupFilter === 'none') return !grp?.superGroupId;
+    return grp?.superGroupId === guestsSuperGroupFilter;
+  };
+
   const visibleRsvps = useMemo(() => {
     if (!data) return [];
-    if (!showOnlyDuplicates) return data.rsvps;
-    return data.rsvps.filter(
+    let list = data.rsvps;
+    if (selectedGuestsSuperGroupSlugs !== null) {
+      if (guestsSuperGroupFilter === 'none') {
+        list = list.filter((r) => {
+          if (!r.groupSlug) return true;
+          const grp = data.groups.find(
+            (g) => g.slug.toLowerCase() === r.groupSlug!.toLowerCase(),
+          );
+          return !grp?.superGroupId;
+        });
+      } else {
+        list = list.filter(
+          (r) =>
+            Boolean(r.groupSlug) &&
+            selectedGuestsSuperGroupSlugs.has(r.groupSlug!.toLowerCase()),
+        );
+      }
+    }
+    if (!showOnlyDuplicates) return list;
+    return list.filter(
       (r) => (duplicateReport.rsvpWarnings[r.id]?.length ?? 0) > 0,
     );
-  }, [data, showOnlyDuplicates, duplicateReport]);
+  }, [
+    data,
+    showOnlyDuplicates,
+    duplicateReport,
+    selectedGuestsSuperGroupSlugs,
+    guestsSuperGroupFilter,
+  ]);
 
   const attendanceReport = useMemo(() => {
     if (!data) {
@@ -357,20 +422,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [data]);
 
   const filteredRoster = useMemo(() => {
-    if (rosterFilter === 'all') return attendanceReport.rosterRows;
+    let rows = attendanceReport.rosterRows;
+    if (guestsSuperGroupFilter !== 'all') {
+      rows = rows.filter((row) =>
+        matchesGuestsSuperGroup(
+          row.group?.slug ?? row.rsvp?.groupSlug ?? null,
+          row.group?.id ?? null,
+        ),
+      );
+    }
+    if (rosterFilter === 'all') return rows;
     if (rosterFilter === 'sent_pending') {
-      return attendanceReport.rosterRows.filter(
+      return rows.filter(
         (i) => i.inviteStatus === 'sent' && i.rsvpStatus === 'pending' && i.hasPhone,
       );
     }
     if (rosterFilter === 'new_via_link') {
-      return attendanceReport.rosterRows.filter((i) => i.isNewViaLink);
+      return rows.filter((i) => i.isNewViaLink);
     }
     if (rosterFilter === 'pending' || rosterFilter === 'declined') {
-      return attendanceReport.rosterRows.filter((i) => i.rsvpStatus === rosterFilter);
+      return rows.filter((i) => i.rsvpStatus === rosterFilter);
     }
-    return attendanceReport.rosterRows;
-  }, [attendanceReport, rosterFilter]);
+    return rows;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attendanceReport, rosterFilter, guestsSuperGroupFilter, data]);
+
+  const filteredConfirmedPeopleRows = useMemo(() => {
+    if (guestsSuperGroupFilter === 'all') return attendanceReport.confirmedPeopleRows;
+    return attendanceReport.confirmedPeopleRows.filter((person) => {
+      const rsvp = data?.rsvps.find((r) => r.id === person.rsvpId);
+      return matchesGuestsSuperGroup(rsvp?.groupSlug ?? null, null);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attendanceReport, guestsSuperGroupFilter, data]);
 
   const rsvpsWithMessages = useMemo(() => {
     if (!data) return [];
@@ -597,6 +681,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGroupMaxPerRsvp('2');
     setGroupShowAttendees(false);
     setGroupShowGiftActivity(false);
+    setGroupSuperGroupId('');
     setGroupMembers([]);
     setNewMemberName('');
     setNewMemberPhone('');
@@ -616,6 +701,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGroupMaxPerRsvp(String(Math.max(1, grp.maxSeatsPerRsvp ?? 2)));
     setGroupShowAttendees(Boolean(grp.showGroupAttendees));
     setGroupShowGiftActivity(Boolean(grp.showGroupGiftActivity));
+    setGroupSuperGroupId(grp.superGroupId ?? '');
     setGroupMembers((grp.members ?? []).map((m) => ({ ...m })));
     setNewMemberName('');
     setNewMemberPhone('');
@@ -623,6 +709,106 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setNewMemberRole('adult');
     setPendingRemoveMember(null);
     setDeleteRemovedInviteeIds([]);
+  };
+
+  const resetSuperGroupForm = () => {
+    setEditingSuperGroupId(null);
+    setSgName('');
+    setSgSlug('');
+    setSgMessage('');
+    setSgShareAttendees(true);
+    setSgShareGiftActivity(true);
+    setSgSelectedGroupIds([]);
+  };
+
+  const startEditSuperGroup = (sg: SuperGroup) => {
+    setEditingSuperGroupId(sg.id);
+    setSgName(sg.name);
+    setSgSlug(sg.slug);
+    setSgMessage(sg.customMessage);
+    setSgShareAttendees(sg.shareAttendees !== false);
+    setSgShareGiftActivity(sg.shareGiftActivity !== false);
+    const memberGroupIds = (data?.groups ?? [])
+      .filter((g) => g.superGroupId === sg.id)
+      .map((g) => g.id);
+    setSgSelectedGroupIds(memberGroupIds);
+  };
+
+  const handleSaveSuperGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanSlug = (sgSlug || sgName)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    setSavingSuperGroup(true);
+    try {
+      const res = await fetch(
+        editingSuperGroupId
+          ? `/api/admin/super-groups/${editingSuperGroupId}`
+          : '/api/admin/super-groups',
+        {
+          method: editingSuperGroupId ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            editingSuperGroupId
+              ? {
+                  name: sgName.trim(),
+                  customMessage: sgMessage.trim(),
+                  shareAttendees: sgShareAttendees,
+                  shareGiftActivity: sgShareGiftActivity,
+                  groupIds: sgSelectedGroupIds,
+                }
+              : {
+                  slug: cleanSlug,
+                  name: sgName.trim(),
+                  customMessage: sgMessage.trim(),
+                  shareAttendees: sgShareAttendees,
+                  shareGiftActivity: sgShareGiftActivity,
+                  groupIds: sgSelectedGroupIds,
+                },
+          ),
+        },
+      );
+      if (res.ok) {
+        const wasEditing = Boolean(editingSuperGroupId);
+        resetSuperGroupForm();
+        await refreshDashboard();
+        showToast(
+          wasEditing
+            ? 'Súper grupo actualizado y familias vinculadas.'
+            : 'Súper grupo creado correctamente.',
+        );
+      } else {
+        const err = (await res.json()) as { error?: string };
+        showToast(err.error || 'No se pudo guardar el súper grupo.', 'error');
+      }
+    } finally {
+      setSavingSuperGroup(false);
+    }
+  };
+
+  const handleDeleteSuperGroup = async (id: string) => {
+    if (
+      !window.confirm(
+        '¿Eliminar este súper grupo? Las familias nucleares y sus invitaciones NO se borrarán, solo quedarán independientes.',
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/admin/super-groups/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      if (editingSuperGroupId === id) resetSuperGroupForm();
+      if (groupsSuperGroupFilter === id) setGroupsSuperGroupFilter('all');
+      if (guestsSuperGroupFilter === id) setGuestsSuperGroupFilter('all');
+      await refreshDashboard();
+      showToast('Súper grupo eliminado. Sus familias quedaron intactas.');
+    } else {
+      const err = (await res.json()) as { error?: string };
+      showToast(err.error || 'No se pudo eliminar el súper grupo.', 'error');
+    }
   };
 
   const handleAddGroupMember = () => {
@@ -777,6 +963,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 maxSeatsPerRsvp: maxPerRsvpNum,
                 showGroupAttendees: groupShowAttendees,
                 showGroupGiftActivity: groupShowGiftActivity,
+                superGroupId: groupSuperGroupId || null,
                 members: groupMembers,
                 ...(deleteRemovedInviteeIds.length > 0
                   ? { deleteRemovedInviteeIds }
@@ -791,6 +978,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 maxSeatsPerRsvp: maxPerRsvpNum,
                 showGroupAttendees: groupShowAttendees,
                 showGroupGiftActivity: groupShowGiftActivity,
+                superGroupId: groupSuperGroupId || null,
                 members: groupMembers,
               },
         ),
@@ -1333,16 +1521,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               })}
             </div>
 
+            {/* Filtro por Súper Grupo (Súper Familia) */}
+            {(data.superGroups ?? []).length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] font-bold text-[#4e677d] mr-1">
+                  Súper Grupo:
+                </span>
+                {[
+                  { id: 'all', label: 'Todos' },
+                  { id: 'none', label: 'Sin súper grupo' },
+                  ...(data.superGroups ?? []).map((sg) => ({ id: sg.id, label: sg.name })),
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setGuestsSuperGroupFilter(opt.id)}
+                    className={`min-h-[32px] px-3 rounded-full text-xs font-bold border cursor-pointer ${
+                      guestsSuperGroupFilter === opt.id
+                        ? 'bg-[#23394d] text-white border-[#23394d]'
+                        : 'bg-white text-[#4e677d] border-sky-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                {guestsSuperGroupFilter !== 'all' && (
+                  <span className="text-[11px] font-semibold text-[#3d7fb4] ml-1 tabular-nums">
+                    ({visibleRsvps.length} registros · {filteredConfirmedPeopleRows.length} personas confirmadas)
+                  </span>
+                )}
+              </div>
+            )}
+
             {guestsSubView === 'roster' ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
-                        { id: 'all', label: `Todos (${attendanceReport.rosterRows.length})` },
+                        { id: 'all', label: `Todos (${guestsSuperGroupFilter === 'all' ? attendanceReport.rosterRows.length : filteredRoster.length})` },
                         {
                           id: 'people',
-                          label: `Confirmados persona a persona (${attendanceReport.confirmedPeopleRows.length})`,
+                          label: `Confirmados persona a persona (${filteredConfirmedPeopleRows.length})`,
                         },
                         {
                           id: 'sent_pending',
@@ -1351,26 +1571,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               (i) =>
                                 i.inviteStatus === 'sent' &&
                                 i.rsvpStatus === 'pending' &&
-                                i.hasPhone,
+                                i.hasPhone &&
+                                matchesGuestsSuperGroup(i.group?.slug ?? i.rsvp?.groupSlug ?? null, i.group?.id ?? null),
                             ).length
                           })`,
                         },
                         {
                           id: 'pending',
                           label: `Sin confirmar (${
-                            attendanceReport.rosterRows.filter((i) => i.rsvpStatus === 'pending').length
+                            attendanceReport.rosterRows.filter(
+                              (i) =>
+                                i.rsvpStatus === 'pending' &&
+                                matchesGuestsSuperGroup(i.group?.slug ?? i.rsvp?.groupSlug ?? null, i.group?.id ?? null),
+                            ).length
                           })`,
                         },
                         {
                           id: 'declined',
                           label: `No asisten (${
-                            attendanceReport.rosterRows.filter((i) => i.rsvpStatus === 'declined').length
+                            attendanceReport.rosterRows.filter(
+                              (i) =>
+                                i.rsvpStatus === 'declined' &&
+                                matchesGuestsSuperGroup(i.group?.slug ?? i.rsvp?.groupSlug ?? null, i.group?.id ?? null),
+                            ).length
                           })`,
                         },
                         {
                           id: 'new_via_link',
                           label: `Nuevos por enlace (${
-                            attendanceReport.rosterRows.filter((i) => i.isNewViaLink).length
+                            attendanceReport.rosterRows.filter(
+                              (i) =>
+                                i.isNewViaLink &&
+                                matchesGuestsSuperGroup(i.group?.slug ?? i.rsvp?.groupSlug ?? null, i.group?.id ?? null),
+                            ).length
                           })`,
                         },
                       ] as const
@@ -1404,13 +1637,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 {rosterFilter === 'people' ? (
-                  attendanceReport.confirmedPeopleRows.length === 0 ? (
+                  filteredConfirmedPeopleRows.length === 0 ? (
                     <p className="text-sm text-[#4e677d] py-8 text-center">
-                      Aún no hay asistentes confirmados para desglosar.
+                      Aún no hay asistentes confirmados para desglosar en este filtro.
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      {attendanceReport.confirmedPeopleRows.map((person) => {
+                      {filteredConfirmedPeopleRows.map((person) => {
                         const rowWarnings =
                           duplicateReport.rsvpWarnings[person.rsvpId] ?? [];
                         return (
@@ -2016,6 +2249,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <AdminInviteesTab
             invitees={data.invitees ?? []}
             groups={data.groups}
+            superGroups={data.superGroups ?? []}
             rsvps={data.rsvps}
             settings={data.settings}
             origin={browserOrigin}
@@ -2394,6 +2628,306 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Tab 3: Grupos e Invitaciones Personalizadas */}
         {activeTab === 'groups' && (
           <div className="space-y-5">
+            {/* Sección de Súper Grupos (Súper Familias) */}
+            <section className="watercolor-card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-storybook text-2xl font-bold text-[#23394d]">
+                    {editingSuperGroupId
+                      ? 'Editar Súper Grupo (Súper Familia)'
+                      : 'Súper Grupos (Súper Familias)'}
+                  </h2>
+                  <p className="text-xs text-[#4e677d]">
+                    Reúne varias familias nucleares bajo un enlace único con selector de familia, vaquitas compartidas y visibilidad opcional de asistentes.
+                  </p>
+                </div>
+                {editingSuperGroupId && (
+                  <button
+                    type="button"
+                    onClick={resetSuperGroupForm}
+                    className="text-xs font-bold text-[#3d7fb4] cursor-pointer"
+                  >
+                    Cancelar edición
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleSaveSuperGroup} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Nombre del súper grupo *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={sgName}
+                    onChange={(e) => setSgName(e.target.value)}
+                    placeholder="Ej: Familia Reyes Grande"
+                    className="cloud-input"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Identificador URL {editingSuperGroupId ? '(fijo)' : '(opcional, ej: familia-reyes)'}
+                  </label>
+                  <input
+                    type="text"
+                    disabled={Boolean(editingSuperGroupId)}
+                    value={sgSlug}
+                    onChange={(e) => setSgSlug(e.target.value)}
+                    placeholder="familia-reyes"
+                    className="cloud-input disabled:opacity-60"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#23394d] mb-1">
+                    Mensaje de bienvenida del súper grupo
+                  </label>
+                  <input
+                    type="text"
+                    value={sgMessage}
+                    onChange={(e) => setSgMessage(e.target.value)}
+                    placeholder="Ej: ¡Qué alegría reunir a toda la familia para celebrar juntos!"
+                    className="cloud-input"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200/80">
+                  <label className="flex items-start gap-2.5 text-xs text-[#23394d] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sgShareAttendees}
+                      onChange={(e) => setSgShareAttendees(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#5a9fd4]"
+                    />
+                    <span>
+                      <strong className="block">Compartir nombres confirmados entre familias</strong>
+                      <span className="text-[11px] text-[#4e677d]">
+                        Solo primeros nombres y cupos, nunca teléfonos ni datos privados.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 text-xs text-[#23394d] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sgShareGiftActivity}
+                      onChange={(e) => setSgShareGiftActivity(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#5e9e88]"
+                    />
+                    <span>
+                      <strong className="block">Compartir vaquitas y actividad de regalos</strong>
+                      <span className="text-[11px] text-[#4e677d]">
+                        Todas las familias hermanas ven y pueden sumarse a las mismas vaquitas.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                {data.groups.length > 0 && (
+                  <div className="sm:col-span-2 p-3.5 rounded-2xl bg-white border border-sky-200/80 space-y-2">
+                    <p className="text-xs font-bold text-[#23394d]">
+                      Familias nucleares incluidas ({sgSelectedGroupIds.length} seleccionadas):
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                      {data.groups.map((grp) => {
+                        const checked = sgSelectedGroupIds.includes(grp.id);
+                        const otherSg =
+                          grp.superGroupId && grp.superGroupId !== editingSuperGroupId
+                            ? (data.superGroups ?? []).find((s) => s.id === grp.superGroupId)
+                            : null;
+                        return (
+                          <label
+                            key={grp.id}
+                            className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-sky-50 border-[#5a9fd4] text-[#23394d] font-bold'
+                                : 'bg-white border-sky-100 text-[#4e677d] hover:border-sky-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSgSelectedGroupIds((prev) =>
+                                  prev.includes(grp.id)
+                                    ? prev.filter((id) => id !== grp.id)
+                                    : [...prev, grp.id],
+                                )
+                              }
+                              className="w-4 h-4 accent-[#5a9fd4] shrink-0"
+                            />
+                            <span className="min-w-0 truncate">
+                              {grp.groupName}
+                              {otherSg ? ` (${otherSg.name})` : ''}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={savingSuperGroup}
+                    className="btn-cloud-primary text-sm"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {savingSuperGroup
+                        ? 'Guardando…'
+                        : editingSuperGroupId
+                          ? 'Guardar cambios del súper grupo'
+                          : 'Crear súper grupo'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+
+              {(data.superGroups ?? []).length > 0 && (
+                <div className="space-y-3 pt-2 border-t border-sky-100">
+                  {(data.superGroups ?? []).map((sg) => {
+                    const memberGroups = data.groups.filter((g) => g.superGroupId === sg.id);
+                    const memberSlugs = new Set(memberGroups.map((g) => g.slug.toLowerCase()));
+                    const memberRsvps = data.rsvps.filter(
+                      (r) => r.groupSlug && memberSlugs.has(r.groupSlug.toLowerCase()),
+                    );
+                    const memberRsvpIds = new Set(memberRsvps.map((r) => r.id));
+                    const totalReserved = memberGroups.reduce(
+                      (s, g) => s + (g.isOpenGroup ? 0 : getEffectiveGroupSeats(g)),
+                      0,
+                    );
+                    const totalConfirmedSeats = memberRsvps
+                      .filter(isSeatBearingAttendance)
+                      .reduce((s, r) => s + r.adultsCount + r.childrenCount, 0);
+                    const sgContribs = data.contributions.filter(
+                      (c) => c.rsvpId && memberRsvpIds.has(c.rsvpId),
+                    );
+                    const totalCommitted = sgContribs.reduce((s, c) => s + c.amount, 0);
+                    const totalConfirmedAmount = sgContribs
+                      .filter((c) => c.status === 'confirmed')
+                      .reduce((s, c) => s + c.amount, 0);
+                    const url = getGroupShareUrl(sg.slug);
+                    const waText = `Hola ${sg.name} 🩵☁️\n${sg.customMessage || '¡Qué alegría reunir a toda la familia!'}\n\nEntra al enlace de nuestra familia, elige tu grupo y confirma asistencia para el Baby Shower de ${data.settings.babyName}:\n${url}`;
+
+                    return (
+                      <div
+                        key={sg.id}
+                        className="p-4 rounded-2xl bg-sky-50/55 border border-sky-200 space-y-3"
+                      >
+                        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                          <div className="space-y-1.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-storybook text-xl font-bold text-[#23394d]">
+                                {sg.name}
+                              </p>
+                              <span className="px-2 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-bold text-[#3d7fb4] tabular-nums">
+                                {memberGroups.length} familia{memberGroups.length === 1 ? '' : 's'}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-bold text-[#23394d] tabular-nums">
+                                {totalConfirmedSeats}
+                                {totalReserved > 0 ? ` / ${totalReserved}` : ''} cupos conf.
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800 tabular-nums">
+                                Aportes: {formatCop(totalCommitted)} ({formatCop(totalConfirmedAmount)} conf.)
+                              </span>
+                            </div>
+                            {sg.customMessage && (
+                              <p className="text-xs text-[#4e677d]">{sg.customMessage}</p>
+                            )}
+                            <p className="text-[11px] font-semibold text-[#3d7fb4] break-all">
+                              /invitacion/{sg.slug} · /supergrupo/{sg.slug}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-[#3d7fb4] border border-sky-200">
+                                {sg.shareAttendees ? 'Asistentes compartidos' : 'Asistentes privados'}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-[#3b6657] border border-emerald-200">
+                                {sg.shareGiftActivity ? 'Vaquitas compartidas' : 'Vaquitas separadas'}
+                              </span>
+                              {memberGroups.map((mg) => (
+                                <span
+                                  key={mg.id}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fbf5ea] text-[#6f4b1d] border border-[#e9c68a]"
+                                >
+                                  {mg.groupName}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startEditSuperGroup(sg)}
+                              className="btn-cloud-secondary !min-h-[38px] text-xs !px-3"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                              <span>Editar</span>
+                            </button>
+                            <a
+                              href={`/api/og/invitacion?grupo=${encodeURIComponent(sg.slug)}&v=${encodeURIComponent(data.settings.updatedAt)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-cloud-secondary !min-h-[38px] text-xs !px-3"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 text-[#d8a35d]" />
+                              <span>OG 1200×630</span>
+                            </a>
+                            <a
+                              href={`/api/invitacion/tarjeta?grupo=${encodeURIComponent(sg.slug)}&v=${encodeURIComponent(data.settings.updatedAt)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-cloud-secondary !min-h-[38px] text-xs !px-3"
+                            >
+                              <Download className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                              <span>Tarjeta QR</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => copyGroupLink(sg.slug)}
+                              className="btn-cloud-secondary !min-h-[38px] text-xs !px-3"
+                            >
+                              {copiedSlug === sg.slug ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-[#5e9e88]" />
+                                  <span>¡Copiado!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5 text-[#5a9fd4]" />
+                                  <span>Copiar link</span>
+                                </>
+                              )}
+                            </button>
+                            <a
+                              href={`https://wa.me/?text=${encodeURIComponent(waText)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-cloud-primary !min-h-[38px] text-xs !px-3.5"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>Enviar WhatsApp</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSuperGroup(sg.id)}
+                              aria-label={`Eliminar súper grupo ${sg.name}`}
+                              className="btn-cloud-secondary !min-h-[38px] text-xs !px-3 text-rose-700"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
             <section className="watercolor-card p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-storybook text-2xl font-bold text-[#23394d]">
@@ -2439,6 +2973,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="cloud-input disabled:opacity-60"
                   />
                 </div>
+                {(data.superGroups ?? []).length > 0 && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[#23394d] mb-1">
+                      Pertenece a Súper Grupo (opcional)
+                    </label>
+                    <CloudSelect
+                      value={groupSuperGroupId}
+                      onChange={setGroupSuperGroupId}
+                      ariaLabel="Pertenece a Súper Grupo"
+                      options={[
+                        { value: '', label: 'Ninguno (familia independiente)' },
+                        ...(data.superGroups ?? []).map((sg) => ({
+                          value: sg.id,
+                          label: sg.name,
+                        })),
+                      ]}
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-bold text-[#23394d] mb-1">
                     Tipo de grupo / cupos
@@ -2743,7 +3296,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>Ver imagen general</span>
                 </a>
               </div>
-              {data.groups.map((grp) => {
+              {(data.superGroups ?? []).length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                  <span className="text-[11px] font-bold text-[#4e677d] mr-1">
+                    Filtrar por Súper Grupo:
+                  </span>
+                  {[
+                    { id: 'all', label: `Todos (${data.groups.length})` },
+                    {
+                      id: 'none',
+                      label: `Sin súper grupo (${data.groups.filter((g) => !g.superGroupId).length})`,
+                    },
+                    ...(data.superGroups ?? []).map((sg) => ({
+                      id: sg.id,
+                      label: `${sg.name} (${data.groups.filter((g) => g.superGroupId === sg.id).length})`,
+                    })),
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setGroupsSuperGroupFilter(opt.id)}
+                      className={`min-h-[32px] px-3 rounded-full text-xs font-bold border cursor-pointer ${
+                        groupsSuperGroupFilter === opt.id
+                          ? 'bg-[#23394d] text-white border-[#23394d]'
+                          : 'bg-white text-[#4e677d] border-sky-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {data.groups
+                .filter((grp) => {
+                  if (groupsSuperGroupFilter === 'all') return true;
+                  if (groupsSuperGroupFilter === 'none') return !grp.superGroupId;
+                  return grp.superGroupId === groupsSuperGroupFilter;
+                })
+                .map((grp) => {
+                const parentSuperGroup = grp.superGroupId
+                  ? (data.superGroups ?? []).find((sg) => sg.id === grp.superGroupId) ?? null
+                  : null;
                 const url = getGroupShareUrl(grp.slug);
                 const waInviteText = `Hola ${grp.groupName} 🩵☁️\n${grp.customMessage}\n\nTe invitamos al Baby Shower de nuestro bebé ${data.settings.babyName}.\nConfirma tu asistencia aquí:\n${url}`;
                 const groupSeatRsvps = data.rsvps.filter(
@@ -2775,6 +3369,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               : `(${confirmedForGroup} / ${effectiveSeats} cupos confirmados)`}
                           </span>
                         </p>
+                        {parentSuperGroup && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#fbf5ea] text-[#6f4b1d] border border-[#e9c68a]">
+                            Súper Familia: {parentSuperGroup.name}
+                          </span>
+                        )}
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-[#3d7fb4] border border-sky-200">
                           {grp.showGroupAttendees ? 'Asistentes visibles' : 'Asistentes privados'}
                         </span>

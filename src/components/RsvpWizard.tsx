@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Cloud,
   Copy,
+  Edit3,
   ExternalLink,
   Info,
   Lock,
@@ -19,6 +20,7 @@ import {
   Minus,
   Plus,
   QrCode,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   UserCheck,
@@ -39,7 +41,11 @@ import type {
   DeliveryMethod,
   FamilyConflictCode,
   GiftMode,
+  GuestEditableContribution,
+  GuestEditableRsvp,
   PublicBootstrapPayload,
+  PublicGift,
+  RsvpLookupResult,
 } from '@/lib/types';
 import {
   ToyBlockIcon,
@@ -50,12 +56,15 @@ import {
   ToyRockingHorseIcon,
   ToyStackingRingsIcon,
 } from './BabyToyIcons';
-import { CalendarEventCard } from './CalendarEventCard';
+import { MY_RSVP_STORAGE_KEY } from './BabyShowerExperience';
+import { CalendarEventCard, EventDateBanner } from './CalendarEventCard';
 import { GroupPoolSection } from './GroupPoolSection';
 import { SandPaintedGiftCard } from './SandPaintedGiftCard';
 
 interface RsvpWizardProps {
   initialData: PublicBootstrapPayload;
+  startInLookupMode?: boolean;
+  onGuestSessionSaved?: (info: { firstName: string } | null) => void;
   isTransitioning: boolean;
   onCloudTransition: (onMidpoint: () => void) => void;
   onRefreshData: () => Promise<void>;
@@ -87,8 +96,15 @@ const STEPS = [
   { id: 4, title: 'Dedicatoria' },
 ];
 
+const EDIT_STEPS = [
+  { id: 3, title: 'Tus regalos' },
+  { id: 4, title: 'Dedicatoria' },
+];
+
 export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   initialData,
+  startInLookupMode = false,
+  onGuestSessionSaved,
   isTransitioning,
   onCloudTransition,
   onRefreshData,
@@ -133,6 +149,22 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   } | null>(null);
   const [phoneMatchedMemberId, setPhoneMatchedMemberId] = useState<string | null>(null);
   const [checkingPhoneDuplicate, setCheckingPhoneDuplicate] = useState(false);
+
+  // Estado para invitados que regresan ("Mi Inscripción") y auto-edición segura
+  const [savedToken, setSavedToken] = useState<string | null>(null);
+  const [recognizedRsvp, setRecognizedRsvp] = useState<GuestEditableRsvp | null>(null);
+  const [isEditingExisting, setIsEditingExisting] = useState(false);
+  const [editingRsvp, setEditingRsvp] = useState<GuestEditableRsvp | null>(null);
+  const [showLookupPanel, setShowLookupPanel] = useState(false);
+  const [lookupPhone, setLookupPhone] = useState('');
+  const [lookupName, setLookupName] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupNotice, setLookupNotice] = useState<{
+    type: 'confirmed_by_family' | 'not_found';
+    message: string;
+  } | null>(null);
+  const [phoneLookupResult, setPhoneLookupResult] = useState<RsvpLookupResult | null>(null);
 
   const draftStorageKey = `gabriel_rsvp_draft_v1:${group?.slug || 'general'}`;
 
@@ -260,6 +292,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     includeEnvelope: boolean;
     customGiftNote: string;
     hasNequiPayment: boolean;
+    isEditSuccess?: boolean;
+    confirmedContributions?: GuestEditableContribution[];
   } | null>(null);
   const [copiedNequi, setCopiedNequi] = useState(false);
   const [communalFilter, setCommunalFilter] = useState<
@@ -269,8 +303,209 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     'all' | 'available' | 'multi' | 'care' | 'play'
   >('all');
 
+  const persistGuestSession = (
+    rsvpId: string,
+    token: string,
+    fullName: string,
+    slug: string | null,
+  ) => {
+    const firstName = fullName.trim().split(/\s+/)[0] || fullName.trim() || 'Invitado';
+    setSavedToken(token);
+    try {
+      window.localStorage.setItem(
+        MY_RSVP_STORAGE_KEY,
+        JSON.stringify({
+          rsvpId,
+          guestToken: token,
+          firstName,
+          groupSlug: slug,
+          updatedAt: new Date().toISOString(),
+        }),
+      );
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+    onGuestSessionSaved?.({ firstName });
+  };
+
+  const clearStoredGuestSession = () => {
+    setSavedToken(null);
+    setRecognizedRsvp(null);
+    try {
+      window.localStorage.removeItem(MY_RSVP_STORAGE_KEY);
+    } catch {
+      // Ignorar
+    }
+    onGuestSessionSaved?.(null);
+  };
+
+  const enterEditMode = (rsvp: GuestEditableRsvp, token: string) => {
+    persistGuestSession(rsvp.id, token, rsvp.guestName, rsvp.groupSlug);
+    setRecognizedRsvp(rsvp);
+    setEditingRsvp(rsvp);
+    setIsEditingExisting(true);
+    setSubmittedResult(null);
+    setShowLookupPanel(false);
+    setLookupError(null);
+    setLookupNotice(null);
+    setErrorMsg(null);
+    setGroupConflict(null);
+    setDraftRestored(false);
+
+    setGuestName(rsvp.guestName);
+    setIncludeEnvelope(Boolean(rsvp.includeEnvelope));
+    setCustomGiftNote(rsvp.customGiftNote ?? '');
+    setDedicationMessage(rsvp.dedicationMessage ?? '');
+    setPublicDisplayAlias(rsvp.publicDisplayAlias ?? '');
+    setOnlyAttendingNoGift(false);
+
+    const nextCommunal: Record<string, CommunalCartEntry> = {};
+    const nextIndividual: Record<string, number> = {};
+    for (const c of rsvp.pendingContributions) {
+      if (c.category === 'individual') {
+        nextIndividual[c.giftId] = (nextIndividual[c.giftId] ?? 0) + 1;
+      } else {
+        const existing = nextCommunal[c.giftId];
+        nextCommunal[c.giftId] = {
+          amount: (existing?.amount ?? 0) + Math.max(0, Number(c.amount) || 0),
+          deliveryMethod: existing?.deliveryMethod ?? c.deliveryMethod ?? 'nequi_llave',
+          overflowTarget: 'envelope',
+        };
+      }
+    }
+    setCommunalCart(nextCommunal);
+    setIndividualCart(nextIndividual);
+    setStep(3);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const exitEditMode = () => {
+    setIsEditingExisting(false);
+    setEditingRsvp(null);
+    setSubmittedResult(null);
+    setErrorMsg(null);
+    setGroupConflict(null);
+    setStep(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Auto-reconocimiento silencioso del invitado en el mismo dispositivo via token HMAC
   useEffect(() => {
-    if (submittedResult) return;
+    let cancelled = false;
+    let storedToken = '';
+    try {
+      const raw = window.localStorage.getItem(MY_RSVP_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { guestToken?: string };
+        if (parsed.guestToken) storedToken = parsed.guestToken;
+      }
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+
+    if (!storedToken) {
+      if (startInLookupMode) {
+        setShowLookupPanel(true);
+      }
+      return;
+    }
+
+    (async () => {
+      try {
+        const res = await fetch('/api/public/rsvp/lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ guestToken: storedToken }),
+        });
+        if (!res.ok) {
+          if (!cancelled && startInLookupMode) setShowLookupPanel(true);
+          return;
+        }
+        const data = (await res.json()) as RsvpLookupResult;
+        if (cancelled) return;
+        if (data.found && data.matchType === 'own_rsvp' && data.rsvp && data.guestToken) {
+          setRecognizedRsvp(data.rsvp);
+          persistGuestSession(
+            data.rsvp.id,
+            data.guestToken,
+            data.rsvp.guestName,
+            data.rsvp.groupSlug,
+          );
+          if (startInLookupMode) {
+            enterEditMode(data.rsvp, data.guestToken);
+          }
+        } else {
+          clearStoredGuestSession();
+          if (startInLookupMode) setShowLookupPanel(true);
+        }
+      } catch {
+        if (!cancelled && startInLookupMode) setShowLookupPanel(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startInLookupMode]);
+
+  const runRsvpLookup = async (phoneValue: string, nameValue: string) => {
+    setLookupError(null);
+    setLookupNotice(null);
+    const digits = normalizePhoneDigits(phoneValue);
+    if (digits.length < 7) {
+      setLookupError('Escribe un número de WhatsApp válido (ej: 3001234567).');
+      return;
+    }
+    setLookupLoading(true);
+    try {
+      const res = await fetch('/api/public/rsvp/lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestPhone: phoneValue.trim(),
+          guestName: nameValue.trim() || undefined,
+          groupSlug: group?.slug ?? null,
+        }),
+      });
+      const data = (await res.json()) as RsvpLookupResult & { error?: string };
+      if (!res.ok) {
+        setLookupError(data.error || 'No pudimos consultar tu inscripción. Intenta de nuevo.');
+        return;
+      }
+      if (!data.found) {
+        setLookupNotice({
+          type: 'not_found',
+          message:
+            'No encontramos una inscripción registrada con ese número de WhatsApp. Puedes llenar tus datos normalmente.',
+        });
+        return;
+      }
+      if (data.matchType === 'confirmed_by_family') {
+        setLookupNotice({
+          type: 'confirmed_by_family',
+          message: data.confirmedByFirstName
+            ? `Tu cupo ya fue anotado por ${data.confirmedByFirstName}. Si deseas elegir un regalo aparte o dejar tu propio mensaje sin duplicar cupos, continúa como "Ya me anotó un familiar".`
+            : 'Tu número aparece en una invitación ya confirmada por un familiar. Puedes dejar tu propio regalo o mensaje eligiendo "Ya me anotó un familiar" (0 cupos extra).',
+        });
+        return;
+      }
+      if (data.requiresNameVerification || !data.rsvp || !data.guestToken) {
+        setLookupError(
+          '¡Encontramos una inscripción con ese número! Por privacidad, escribe el nombre completo con el que te inscribiste para abrir y cambiar tus regalos.',
+        );
+        return;
+      }
+      enterEditMode(data.rsvp, data.guestToken);
+    } catch {
+      setLookupError('Error de conexión al buscar tu inscripción.');
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (submittedResult || isEditingExisting) return;
     try {
       const payload = {
         step,
@@ -299,6 +534,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     }
   }, [
     submittedResult,
+    isEditingExisting,
     draftStorageKey,
     step,
     guestName,
@@ -349,9 +585,12 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     setErrorMsg(null);
     setGroupConflict(null);
     setPhoneDuplicate(null);
+    setPhoneLookupResult(null);
     setPhoneMatchedMemberId(null);
     setCheckingPhoneDuplicate(false);
     setDraftRestored(false);
+    setIsEditingExisting(false);
+    setEditingRsvp(null);
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       setIdempotencyKey(crypto.randomUUID());
     }
@@ -366,10 +605,62 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     await onRefreshData();
   };
 
+  // En modo edición descontamos SOLO los aportes pendientes del propio invitado para permitir
+  // ajustar o reducir regalos que estaban al 100% gracias a su propio registro pendiente.
+  const effectiveGifts: PublicGift[] = useMemo(() => {
+    if (!isEditingExisting || !editingRsvp || editingRsvp.pendingContributions.length === 0) {
+      return gifts;
+    }
+    const ownPendingAmount = new Map<string, number>();
+    const ownPendingUnits = new Map<string, number>();
+    for (const c of editingRsvp.pendingContributions) {
+      if (c.category === 'individual') {
+        ownPendingUnits.set(c.giftId, (ownPendingUnits.get(c.giftId) ?? 0) + 1);
+      } else {
+        ownPendingAmount.set(
+          c.giftId,
+          (ownPendingAmount.get(c.giftId) ?? 0) + Math.max(0, Number(c.amount) || 0),
+        );
+      }
+    }
+
+    return gifts.map((g) => {
+      if (g.category === 'individual') {
+        const subtract = ownPendingUnits.get(g.id) ?? 0;
+        if (subtract === 0) return g;
+        const maxUnits = Math.max(1, g.maxUnits ?? 1);
+        const reservedUnits = Math.max(0, g.reservedUnits - subtract);
+        const remainingUnits = Math.max(0, maxUnits - reservedUnits);
+        const clamped = Math.min(maxUnits, reservedUnits);
+        return {
+          ...g,
+          reservedUnits,
+          remainingUnits,
+          collectedAmount: clamped * g.targetAmount,
+          remainingAmount: remainingUnits * g.targetAmount,
+          progressPercent: Math.min(100, Math.round((reservedUnits / maxUnits) * 100)),
+          isReserved: reservedUnits >= maxUnits,
+        };
+      }
+      const subtract = ownPendingAmount.get(g.id) ?? 0;
+      if (subtract === 0) return g;
+      const collectedAmount = Math.max(0, g.collectedAmount - subtract);
+      const remainingAmount = Math.max(0, g.targetAmount - collectedAmount);
+      const safeTarget = Math.max(1, g.targetAmount || 1);
+      return {
+        ...g,
+        collectedAmount,
+        remainingAmount,
+        progressPercent: Math.min(100, Math.round((collectedAmount / safeTarget) * 100)),
+        isReserved: g.targetAmount > 0 && collectedAmount >= g.targetAmount,
+      };
+    });
+  }, [gifts, isEditingExisting, editingRsvp]);
+
   // Orden inteligente: primero los regalos disponibles y al final los completados al 100%
   const communalGifts = useMemo(
     () =>
-      gifts
+      effectiveGifts
         .filter((g) => g.category === 'communal')
         .sort((a, b) => {
           const aFull = a.targetAmount > 0 && a.remainingAmount <= 0 ? 1 : 0;
@@ -377,11 +668,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           if (aFull !== bFull) return aFull - bFull;
           return a.sortOrder - b.sortOrder;
         }),
-    [gifts],
+    [effectiveGifts],
   );
   const individualGifts = useMemo(
     () =>
-      gifts
+      effectiveGifts
         .filter((g) => g.category === 'individual')
         .sort((a, b) => {
           const aDone = a.isReserved ? 1 : 0;
@@ -389,7 +680,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           if (aDone !== bDone) return aDone - bDone;
           return a.sortOrder - b.sortOrder;
         }),
-    [gifts],
+    [effectiveGifts],
   );
 
   const filteredCommunalGifts = useMemo(() => {
@@ -426,7 +717,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   }, [individualGifts, individualFilter]);
 
   const basketSummary = useMemo(() => {
-    const giftById = new Map(gifts.map((g) => [g.id, g]));
+    const giftById = new Map(effectiveGifts.map((g) => [g.id, g]));
     const selectedCommunalIds = new Set(Object.keys(communalCart));
 
     const communalItems: Array<{
@@ -557,7 +848,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       mergedOverflowAllocations,
       derivedGiftMode,
     };
-  }, [gifts, communalGifts, communalCart, individualCart, includeEnvelope, customGiftNote]);
+  }, [effectiveGifts, communalGifts, communalCart, individualCart, includeEnvelope, customGiftNote]);
 
   const addCommunalGift = (giftId: string) => {
     setErrorMsg(null);
@@ -669,8 +960,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   // Verificación en tiempo real por teléfono normalizado (sin filtrar PII entre enlaces)
   useEffect(() => {
     const digits = normalizePhoneDigits(guestPhone);
-    if (!attending || alreadyRegisteredByFamily || digits.length < 7 || submittedResult) {
+    if (
+      isEditingExisting ||
+      !attending ||
+      alreadyRegisteredByFamily ||
+      digits.length < 7 ||
+      submittedResult
+    ) {
       setPhoneDuplicate(null);
+      setPhoneLookupResult(null);
       setPhoneMatchedMemberId(null);
       setCheckingPhoneDuplicate(false);
       return;
@@ -680,31 +978,48 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     const timer = window.setTimeout(async () => {
       setCheckingPhoneDuplicate(true);
       try {
-        const res = await fetch('/api/public/rsvp/check-duplicate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            guestPhone: guestPhone.trim(),
-            groupSlug: group?.slug || null,
+        const [dupRes, lookupRes] = await Promise.all([
+          fetch('/api/public/rsvp/check-duplicate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              guestPhone: guestPhone.trim(),
+              groupSlug: group?.slug || null,
+            }),
+            signal: controller.signal,
           }),
-          signal: controller.signal,
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          duplicatePhone?: boolean;
-          scope?: 'same_group' | 'other_link' | null;
-          matchedByFirstName?: string | null;
-          matchedMemberId?: string | null;
-        };
-        if (data.duplicatePhone && data.scope) {
-          setPhoneDuplicate({
-            scope: data.scope,
-            matchedByFirstName: data.matchedByFirstName ?? null,
-          });
-        } else {
-          setPhoneDuplicate(null);
+          fetch('/api/public/rsvp/lookup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              guestPhone: guestPhone.trim(),
+              guestName: guestName.trim() || undefined,
+              groupSlug: group?.slug || null,
+            }),
+            signal: controller.signal,
+          }),
+        ]);
+        if (dupRes.ok) {
+          const data = (await dupRes.json()) as {
+            duplicatePhone?: boolean;
+            scope?: 'same_group' | 'other_link' | null;
+            matchedByFirstName?: string | null;
+            matchedMemberId?: string | null;
+          };
+          if (data.duplicatePhone && data.scope) {
+            setPhoneDuplicate({
+              scope: data.scope,
+              matchedByFirstName: data.matchedByFirstName ?? null,
+            });
+          } else {
+            setPhoneDuplicate(null);
+          }
+          setPhoneMatchedMemberId(data.matchedMemberId ?? null);
         }
-        setPhoneMatchedMemberId(data.matchedMemberId ?? null);
+        if (lookupRes.ok) {
+          const lData = (await lookupRes.json()) as RsvpLookupResult;
+          setPhoneLookupResult(lData);
+        }
       } catch {
         // Ignorar errores de red o abort; el servidor valida nuevamente al enviar
       } finally {
@@ -718,7 +1033,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [guestPhone, group?.slug, attending, alreadyRegisteredByFamily, submittedResult]);
+  }, [
+    guestPhone,
+    guestName,
+    group?.slug,
+    attending,
+    alreadyRegisteredByFamily,
+    submittedResult,
+    isEditingExisting,
+  ]);
 
   const hasPhoneDuplicate = Boolean(
     attending && !alreadyRegisteredByFamily && phoneDuplicate,
@@ -828,9 +1151,16 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     extraCompanionsNote,
   ]);
 
-  const babyProgressPercent = ((step - 1) / (STEPS.length - 1)) * 100;
+  const babyProgressPercent = isEditingExisting
+    ? step === 4
+      ? 100
+      : 0
+    : ((step - 1) / (STEPS.length - 1)) * 100;
 
   const validateStep = (targetStep: number): string | null => {
+    if (isEditingExisting && (targetStep === 1 || targetStep === 2)) {
+      return null;
+    }
     if (targetStep === 1) {
       if (guestName.trim().length < 2) {
         return 'Por favor escribe tu nombre completo.';
@@ -838,6 +1168,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       const digits = guestPhone.replace(/[^\d+]/g, '');
       if (!/^\+?\d{7,15}$/.test(digits)) {
         return 'Escribe un número de WhatsApp o teléfono válido (ej: 3001234567).';
+      }
+      if (
+        attending &&
+        !alreadyRegisteredByFamily &&
+        phoneLookupResult?.found &&
+        phoneLookupResult.matchType === 'own_rsvp' &&
+        !confirmDistinctGuests
+      ) {
+        return '¡Ya tenemos una inscripción con este WhatsApp! Pulsa "Ver / cambiar o agregar más regalos" para editarla sin duplicar, o marca que registras a otra persona sin celular propio.';
       }
     }
     if (targetStep === 2 && attending && !alreadyRegisteredByFamily) {
@@ -871,7 +1210,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       if (basketSummary.totalCount > MAX_BASKET_ITEMS) {
         return `Puedes elegir máximo ${MAX_BASKET_ITEMS} regalos o cupos por confirmación.`;
       }
-      if (basketSummary.totalCount === 0 && !onlyAttendingNoGift) {
+      if (!isEditingExisting && basketSummary.totalCount === 0 && !onlyAttendingNoGift) {
         return 'Elige al menos un regalo de las listas o pulsa "Solo confirmar mi asistencia sin regalo" para continuar.';
       }
       for (const item of basketSummary.communalItems) {
@@ -930,12 +1269,113 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
   const handlePrev = () => {
     if (isTransitioning) return;
     setErrorMsg(null);
-    goToStepWithClouds(Math.max(1, step - 1));
+    goToStepWithClouds(Math.max(isEditingExisting ? 3 : 1, step - 1));
+  };
+
+  const handleEditSubmit = async () => {
+    if (!editingRsvp || !savedToken) return;
+    const err = validateStep(3);
+    if (err) {
+      setErrorMsg(err);
+      setStep(3);
+      return;
+    }
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      const response = await fetch('/api/public/rsvp', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestToken: savedToken,
+          giftSelections: [
+            ...basketSummary.communalItems.map((item) => ({
+              giftId: item.gift.id,
+              category: 'communal' as const,
+              amount: item.primaryAmount,
+              quantity: 1,
+              deliveryMethod: item.deliveryMethod,
+            })),
+            ...basketSummary.individualItems.map((item) => ({
+              giftId: item.gift.id,
+              category: 'individual' as const,
+              amount: item.gift.targetAmount,
+              quantity: item.quantity,
+              deliveryMethod: 'in_person' as const,
+            })),
+          ],
+          includeEnvelope,
+          autoExpandExhaustedIndividual: true,
+          overflowAllocations: basketSummary.mergedOverflowAllocations,
+          overflowToEnvelope: basketSummary.totalOverflowToEnvelope,
+          customGiftNote: customGiftNote.trim() || null,
+          dedicationMessage: dedicationMessage.trim() || null,
+          publicDisplayAlias: publicDisplayAlias.trim() || null,
+        }),
+      });
+
+      const data = (await response.json()) as {
+        error?: string;
+        giftTitle?: string | null;
+        allocations?: CommunalAllocationResult[];
+        overflowToEnvelope?: number;
+        rsvp?: GuestEditableRsvp;
+      };
+
+      if (response.status === 401) {
+        clearStoredGuestSession();
+        setIsEditingExisting(false);
+        setEditingRsvp(null);
+        setStep(1);
+        setShowLookupPanel(true);
+        setLookupError(
+          data.error ||
+            'Tu sesión de edición venció. Verifica tu WhatsApp y nombre nuevamente.',
+        );
+        return;
+      }
+
+      if (!response.ok) {
+        if (response.status === 409) {
+          await onRefreshData();
+          setStep(3);
+        }
+        setErrorMsg(data.error || 'No pudimos guardar tus cambios. Intenta de nuevo.');
+        return;
+      }
+
+      if (data.rsvp) {
+        setEditingRsvp(data.rsvp);
+        setRecognizedRsvp(data.rsvp);
+      }
+
+      onCloudTransition(() => {
+        setSubmittedResult({
+          giftTitle: data.giftTitle ?? null,
+          allocations: data.allocations ?? [],
+          overflowToEnvelope: data.overflowToEnvelope ?? 0,
+          includeEnvelope,
+          customGiftNote: customGiftNote.trim(),
+          hasNequiPayment: basketSummary.hasNequiPayment,
+          isEditSuccess: true,
+          confirmedContributions: data.rsvp?.confirmedContributions ?? editingRsvp.confirmedContributions,
+        });
+      });
+      await onRefreshData();
+    } catch {
+      setErrorMsg('Error de conexión. Revisa tu internet e intenta nuevamente.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isTransitioning || submitting) return;
+    if (isEditingExisting && editingRsvp && savedToken) {
+      await handleEditSubmit();
+      return;
+    }
     const err = validateStep(1) || validateStep(2) || validateStep(3);
     if (err) {
       setErrorMsg(err);
@@ -1004,6 +1444,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
       const data = (await response.json()) as {
         error?: string;
         code?: FamilyConflictCode;
+        rsvpId?: string;
+        guestToken?: string | null;
         details?: {
           matchedNames?: string[];
           matchedByFirstName?: string;
@@ -1048,6 +1490,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         );
         setSubmitting(false);
         return;
+      }
+
+      if (data.guestToken && data.rsvpId && data.rsvpId !== 'ignored') {
+        persistGuestSession(
+          data.rsvpId,
+          data.guestToken,
+          guestName.trim(),
+          group?.slug ?? null,
+        );
       }
 
       try {
@@ -1119,9 +1570,14 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     return (
       <div className="p-4 rounded-2xl bg-sky-50/85 border border-sky-200/80 space-y-2.5 text-left">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs sm:text-sm font-bold text-[#23394d] flex items-center gap-1.5">
+          <p className="text-xs sm:text-sm font-bold text-[#23394d] flex flex-wrap items-center gap-1.5">
             <Users className="w-4 h-4 text-[#5a9fd4]" />
             <span>Grupo: {group.groupName}</span>
+            {group.superGroup && (
+              <span className="px-2 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
+                Súper Familia: {group.superGroup.name}
+              </span>
+            )}
           </p>
           {group.isOpenGroup ? (
             <span className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-xs font-bold text-[#3d7fb4] tabular-nums">
@@ -1231,12 +1687,154 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             )}
           </>
         )}
+
+        {group.superGroup &&
+          group.superGroup.shareAttendees &&
+          group.superGroup.siblingFamilies.length > 0 && (
+            <details className="pt-2 border-t border-sky-200/70">
+              <summary className="text-xs font-bold text-[#3d7fb4] cursor-pointer select-none">
+                Otras familias de {group.superGroup.name} ({group.superGroup.siblingFamilies.length})
+              </summary>
+              <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {group.superGroup.siblingFamilies.map((sib) => (
+                  <div
+                    key={sib.slug}
+                    className="p-2.5 rounded-xl bg-white/85 border border-sky-100 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#23394d] truncate">
+                        {sib.groupName}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#3d7fb4] tabular-nums shrink-0">
+                        {sib.isOpenGroup
+                          ? `${sib.confirmedSeatsCount} conf.`
+                          : `${sib.confirmedSeatsCount}/${sib.reservedSeats}`}
+                      </span>
+                    </div>
+                    {sib.confirmedFirstNames.length > 0 ? (
+                      <p className="text-[11px] text-[#3b6657]">
+                        ✓ {sib.confirmedFirstNames.join(', ')}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-[#6c8499]">Aún sin confirmar</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
       </div>
     );
   };
 
   const renderDuplicateAlert = (mode: 'step1' | 'step2') => {
     if (!attending || alreadyRegisteredByFamily) return null;
+
+    // Prioridad 1: reconocimiento inteligente de invitado ya registrado via /api/public/rsvp/lookup
+    if (
+      mode === 'step1' &&
+      phoneLookupResult?.found &&
+      phoneLookupResult.matchType === 'own_rsvp'
+    ) {
+      if (
+        !phoneLookupResult.requiresNameVerification &&
+        phoneLookupResult.rsvp &&
+        phoneLookupResult.guestToken
+      ) {
+        const existing = phoneLookupResult.rsvp;
+        const giftsCount =
+          existing.pendingContributions.length + existing.confirmedContributions.length;
+        return (
+          <div className="p-4 rounded-2xl bg-emerald-50/95 border border-emerald-300 space-y-3 text-left">
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm text-emerald-950">
+              <UserCheck className="w-5 h-5 text-[#5e9e88] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold">
+                  ¡Hola {existing.guestName.split(' ')[0]}! Ya encontramos tu inscripción registrada
+                </p>
+                <p className="text-xs text-emerald-900">
+                  {existing.attending
+                    ? existing.alreadyRegisteredByFamily
+                      ? 'Asistencia confirmada (cupo anotado por familiar)'
+                      : `Asistencia confirmada (${existing.adultsCount} adulto${existing.adultsCount === 1 ? '' : 's'}${existing.childrenCount > 0 ? `, ${existing.childrenCount} niño${existing.childrenCount === 1 ? '' : 's'}` : ''})`
+                    : 'Registraste que no podrás asistir'}
+                  {giftsCount > 0 ? ` · ${giftsCount} regalo${giftsCount === 1 ? '' : 's'} en tu registro` : ''}.
+                </p>
+                <p className="text-xs text-emerald-900">
+                  No necesitas volver a inscribirte. Puedes cambiar o agregar más regalos y editar tu mensaje directamente:
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => enterEditMode(existing, phoneLookupResult.guestToken!)}
+                className="btn-cloud-primary !min-h-[42px] text-xs sm:text-sm !px-4"
+              >
+                <Edit3 className="w-4 h-4" />
+                <span>Ver / cambiar o agregar más regalos</span>
+              </button>
+
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/85 border border-emerald-200 text-xs font-semibold text-[#23394d] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={confirmDistinctGuests}
+                  onChange={(e) => {
+                    setConfirmDistinctGuests(e.target.checked);
+                    if (e.target.checked) setErrorMsg(null);
+                  }}
+                  className="w-4 h-4 accent-[#5a9fd4]"
+                />
+                <span>Estoy registrando a otra persona sin celular propio</span>
+              </label>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="p-4 rounded-2xl bg-amber-50/95 border border-amber-300 space-y-3 text-left">
+          <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-950">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold">¡Este WhatsApp ya tiene una inscripción registrada!</p>
+              <p className="text-xs text-amber-900">
+                Por tu privacidad, escribe arriba el <strong>nombre completo</strong> con el que te registraste para abrir tu inscripción y cambiar o agregar regalos sin duplicarte.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setLookupPhone(guestPhone);
+                setLookupName(guestName);
+                setShowLookupPanel(true);
+              }}
+              className="btn-cloud-secondary !min-h-[40px] text-xs !px-3.5 bg-white border-emerald-300 text-emerald-900"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-[#5e9e88]" />
+              <span>Abrir mi inscripción</span>
+            </button>
+
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/85 border border-amber-200 text-xs font-semibold text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmDistinctGuests}
+                onChange={(e) => {
+                  setConfirmDistinctGuests(e.target.checked);
+                  if (e.target.checked) setErrorMsg(null);
+                }}
+                className="w-4 h-4 accent-[#5a9fd4]"
+              />
+              <span>Estoy registrando a otra persona sin celular propio</span>
+            </label>
+          </div>
+        </div>
+      );
+    }
 
     const nameMatches: string[] = [];
     if (group && !hasNominalMembers) {
@@ -1324,6 +1922,13 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
   if (submittedResult) {
     const giftSummaryParts: string[] = [];
+    for (const c of submittedResult.confirmedContributions ?? []) {
+      if (c.category === 'individual') {
+        giftSummaryParts.push(`${c.giftTitle} (Confirmado por los papás)`);
+      } else {
+        giftSummaryParts.push(`${formatCop(c.amount)} para ${c.giftTitle} (Confirmado)`);
+      }
+    }
     for (const a of submittedResult.allocations) {
       const deliveryLabel = a.deliveryMethod
         ? ` (${DELIVERY_LABELS_SHORT[a.deliveryMethod]})`
@@ -1354,24 +1959,33 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
         ? giftSummaryParts.join(' + ')
         : 'Solo confirmación de asistencia';
 
-    const attendanceSummaryText = alreadyRegisteredByFamily
+    const effectiveAttendingFlag = editingRsvp ? editingRsvp.attending : attending;
+    const effectiveAlreadyFlag = editingRsvp
+      ? editingRsvp.alreadyRegisteredByFamily
+      : alreadyRegisteredByFamily;
+    const effectiveAdults = editingRsvp ? editingRsvp.adultsCount : adultsCount;
+    const effectiveChildren = editingRsvp ? editingRsvp.childrenCount : childrenCount;
+
+    const attendanceSummaryText = effectiveAlreadyFlag
       ? 'Sí asistiré (mi cupo ya estaba contado por un familiar)'
-      : attending
-        ? `Sí asistiré (${adultsCount} adulto${adultsCount === 1 ? '' : 's'}${
-            childrenCount > 0
-              ? `, ${childrenCount} niño${childrenCount === 1 ? '' : 's'}`
+      : effectiveAttendingFlag
+        ? `Sí asistiré (${effectiveAdults} adulto${effectiveAdults === 1 ? '' : 's'}${
+            effectiveChildren > 0
+              ? `, ${effectiveChildren} niño${effectiveChildren === 1 ? '' : 's'}`
               : ''
           })`
         : 'No podré asistir en persona';
 
     const waText = [
       `¡Hola ${settings.parentsNames}! Soy ${guestName.trim()}.`,
-      alreadyRegisteredByFamily
-        ? `Confirmo mi asistencia al Baby Shower de ${settings.babyName} (mi cupo ya fue anotado por mi familia).`
-        : attending
-          ? `Confirmo con mucha alegría mi asistencia al Baby Shower de ${settings.babyName} (${adultsCount} adulto(s)${childrenCount > 0 ? `, ${childrenCount} niño(s)` : ''}).`
-          : `Lamentablemente no podré asistir en persona al Baby Shower de ${settings.babyName}, pero les envío todo mi cariño.`,
-      compiledCompanionsNotes && !alreadyRegisteredByFamily
+      submittedResult.isEditSuccess
+        ? `Actualicé mis regalos/mensaje en mi inscripción del Baby Shower de ${settings.babyName}.`
+        : effectiveAlreadyFlag
+          ? `Confirmo mi asistencia al Baby Shower de ${settings.babyName} (mi cupo ya fue anotado por mi familia).`
+          : effectiveAttendingFlag
+            ? `Confirmo con mucha alegría mi asistencia al Baby Shower de ${settings.babyName} (${effectiveAdults} adulto(s)${effectiveChildren > 0 ? `, ${effectiveChildren} niño(s)` : ''}).`
+            : `Lamentablemente no podré asistir en persona al Baby Shower de ${settings.babyName}, pero les envío todo mi cariño.`,
+      !submittedResult.isEditSuccess && compiledCompanionsNotes && !effectiveAlreadyFlag
         ? `Acompañantes: ${compiledCompanionsNotes}`
         : '',
       `Detalle: ${giftSummaryText}`,
@@ -1397,23 +2011,31 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold mb-3">
           <CheckCircle2 className="w-4 h-4 text-[#5e9e88]" />
-          <span>¡Confirmación guardada con éxito!</span>
+          <span>
+            {submittedResult.isEditSuccess
+              ? '¡Cambios guardados en tu inscripción!'
+              : '¡Confirmación guardada con éxito!'}
+          </span>
         </div>
 
         <h2 className="font-storybook text-3xl sm:text-4xl font-bold text-[#23394d]">
-          ¡Gracias por acompañarnos, {guestName.split(' ')[0]}!
+          {submittedResult.isEditSuccess
+            ? `¡Todo actualizado, ${guestName.split(' ')[0]}!`
+            : `¡Gracias por acompañarnos, ${guestName.split(' ')[0]}!`}
         </h2>
         <p className="text-sm sm:text-base text-[#4e677d] mt-2 leading-relaxed">
-          {attending || alreadyRegisteredByFamily
-            ? `${settings.parentsNames} te esperan con el corazón abierto para celebrar la llegada de ${settings.babyName}.`
-            : `Agradecemos de corazón tu cariño y buenos deseos para ${settings.babyName}.`}
+          {submittedResult.isEditSuccess
+            ? 'Tus regalos pendientes y tu mensaje ya quedaron actualizados sin duplicar tu cupo.'
+            : effectiveAttendingFlag || effectiveAlreadyFlag
+              ? `${settings.parentsNames} te esperan con el corazón abierto para celebrar la llegada de ${settings.babyName}.`
+              : `Agradecemos de corazón tu cariño y buenos deseos para ${settings.babyName}.`}
         </p>
 
         <div className="mt-6 p-4 rounded-2xl bg-sky-50/75 border border-sky-100 text-left space-y-2 text-sm text-[#23394d]">
           <p>
             <strong>Asistencia:</strong> {attendanceSummaryText}
           </p>
-          {compiledCompanionsNotes && !alreadyRegisteredByFamily && (
+          {!submittedResult.isEditSuccess && compiledCompanionsNotes && !effectiveAlreadyFlag && (
             <p>
               <strong>Acompañantes:</strong> {compiledCompanionsNotes}
             </p>
@@ -1428,7 +2050,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           )}
         </div>
 
-        {(attending || alreadyRegisteredByFamily) && (
+        {(effectiveAttendingFlag || effectiveAlreadyFlag) && (
           <CalendarEventCard
             settings={settings}
             groupSlug={group?.slug ?? null}
@@ -1502,8 +2124,43 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             className="btn-cloud-primary text-sm sm:text-base"
           >
             <MessageCircle className="w-5 h-5" />
-            <span>Enviar confirmación por WhatsApp a los papás</span>
+            <span>
+              {submittedResult.isEditSuccess
+                ? 'Avisar actualización por WhatsApp'
+                : 'Enviar confirmación por WhatsApp a los papás'}
+            </span>
           </a>
+
+          {savedToken && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (submittedResult.isEditSuccess && editingRsvp) {
+                  enterEditMode(editingRsvp, savedToken);
+                  return;
+                }
+                const res = await fetch('/api/public/rsvp/lookup', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ guestToken: savedToken }),
+                });
+                if (res.ok) {
+                  const data = (await res.json()) as RsvpLookupResult;
+                  if (data.found && data.rsvp && data.guestToken) {
+                    enterEditMode(data.rsvp, data.guestToken);
+                  }
+                }
+              }}
+              className="btn-cloud-secondary text-sm border-emerald-300 bg-emerald-50/90 text-emerald-900"
+            >
+              <Edit3 className="w-4 h-4 text-[#5e9e88]" />
+              <span>
+                {submittedResult.isEditSuccess
+                  ? 'Volver a editar mis regalos'
+                  : 'Cambiar o agregar más regalos'}
+              </span>
+            </button>
+          )}
 
           {onViewMural && (
             <button
@@ -1522,7 +2179,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             className="btn-cloud-secondary text-sm"
           >
             <UserPlus className="w-4 h-4 text-[#5e9e88]" />
-            <span>Registrar otro aporte o familiar</span>
+            <span>Registrar otro familiar</span>
           </button>
 
           <button
@@ -1537,29 +2194,40 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
     );
   }
 
+  const displayedSteps = isEditingExisting ? EDIT_STEPS : STEPS;
+
   return (
     <div className="w-full max-w-3xl mx-auto">
       {/* Encabezado viajero con el bebé sin fondo paseando entre las nubes */}
       <div className="watercolor-card p-4 sm:p-6 mb-5 relative overflow-hidden">
-        <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <button
             type="button"
             disabled={isTransitioning}
-            onClick={onBackToIntro}
+            onClick={isEditingExisting ? exitEditMode : onBackToIntro}
             className="min-h-[40px] px-3 py-1.5 rounded-full text-xs font-bold text-[#4e677d] hover:text-[#23394d] hover:bg-sky-50 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Ver presentación</span>
+            <span>{isEditingExisting ? 'Salir de edición' : 'Ver presentación'}</span>
           </button>
 
           <div className="flex items-center gap-2 text-xs font-bold text-[#3d7fb4]">
+            {isEditingExisting && (
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                Editando tu inscripción
+              </span>
+            )}
             <img
               src={getThemeAsset('stork-frame-1.png', themeVariant)}
               alt=""
               aria-hidden="true"
               className="w-11 h-9 object-contain animate-cloud-slow"
             />
-            <span>Paso {step} de 4</span>
+            <span>
+              {isEditingExisting
+                ? `Paso ${step === 4 ? 2 : 1} de 2`
+                : `Paso ${step} de 4`}
+            </span>
           </div>
         </div>
 
@@ -1588,10 +2256,15 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-4 gap-1 mt-3">
-            {STEPS.map((item) => {
+          <div
+            className={`grid gap-1 mt-3 ${
+              isEditingExisting ? 'grid-cols-2' : 'grid-cols-4'
+            }`}
+          >
+            {displayedSteps.map((item, idx) => {
               const isCurrent = item.id === step;
               const isDone = item.id < step;
+              const displayNum = isEditingExisting ? idx + 1 : item.id;
               return (
                 <button
                   key={item.id}
@@ -1616,7 +2289,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                           : 'bg-white text-[#6c8499] border-sky-200'
                     }`}
                   >
-                    {isDone ? <Check className="w-3.5 h-3.5" /> : item.id}
+                    {isDone ? <Check className="w-3.5 h-3.5" /> : displayNum}
                   </span>
                   <span
                     className={`text-[11px] sm:text-xs font-bold ${
@@ -1644,7 +2317,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           aria-hidden="true"
           className="hidden"
         />
-        {draftRestored && (
+        {draftRestored && !isEditingExisting && (
           <div className="mb-4 p-3 rounded-2xl bg-sky-50/90 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#23394d]">
             <span className="font-semibold">
               Recuperamos tu progreso guardado automáticamente.
@@ -1665,14 +2338,155 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
         {step === 1 && (
           <div className="space-y-5">
-            <div>
-              <h2 className="font-storybook text-3xl font-bold text-[#23394d]">
-                ¿Quién nos acompaña hoy?
-              </h2>
-              <p className="text-sm text-[#4e677d] mt-1">
-                Déjanos tu nombre y tu WhatsApp para enviarte el recordatorio cuando definamos la fecha y el lugar.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-storybook text-3xl font-bold text-[#23394d]">
+                  ¿Quién nos acompaña hoy?
+                </h2>
+                <p className="text-sm text-[#4e677d] mt-1">
+                  {settings.eventDate
+                    ? 'Déjanos tu nombre y tu WhatsApp para enviarte el recordatorio del Baby Shower.'
+                    : 'Déjanos tu nombre y tu WhatsApp para enviarte el recordatorio cuando definamos la fecha y el lugar.'}
+                </p>
+              </div>
+              {!showLookupPanel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLookupPhone(guestPhone);
+                    setLookupName(guestName);
+                    setLookupError(null);
+                    setLookupNotice(null);
+                    setShowLookupPanel(true);
+                  }}
+                  className="btn-cloud-secondary !min-h-[40px] text-xs !px-3.5 border-emerald-300 bg-emerald-50/85 text-emerald-900 shrink-0"
+                >
+                  <Edit3 className="w-3.5 h-3.5 text-[#5e9e88]" />
+                  <span>¿Ya te inscribiste?</span>
+                </button>
+              )}
             </div>
+
+            <EventDateBanner settings={settings} />
+
+            {recognizedRsvp && savedToken && !isEditingExisting && (
+              <div className="p-4 rounded-2xl bg-emerald-50/95 border border-emerald-300 flex flex-wrap items-center justify-between gap-3 text-left">
+                <div className="space-y-0.5 text-xs sm:text-sm text-emerald-950">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <UserCheck className="w-4 h-4 text-[#5e9e88] shrink-0" />
+                    <span>¡Hola {recognizedRsvp.guestName.split(' ')[0]}! Ya tenemos tu inscripción registrada</span>
+                  </p>
+                  <p className="text-xs text-emerald-900">
+                    Puedes cambiar o agregar más regalos y editar tu dedicatoria sin duplicar tus cupos.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => enterEditMode(recognizedRsvp, savedToken)}
+                  className="btn-cloud-primary !min-h-[42px] text-xs !px-4"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Ver / cambiar o agregar regalos</span>
+                </button>
+              </div>
+            )}
+
+            {showLookupPanel && (
+              <div className="p-4 rounded-2xl bg-emerald-50/80 border-2 border-emerald-200 space-y-3 text-left">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#5e9e88]" />
+                      <span>Mi Inscripción · Cambiar o agregar regalos</span>
+                    </p>
+                    <p className="text-xs text-emerald-900 mt-0.5">
+                      Ingresa el WhatsApp y el nombre con el que te inscribiste para abrir tu registro de forma segura.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLookupPanel(false);
+                      setLookupError(null);
+                      setLookupNotice(null);
+                    }}
+                    className="w-8 h-8 rounded-full bg-white border border-emerald-200 flex items-center justify-center text-emerald-900 cursor-pointer shrink-0"
+                    aria-label="Cerrar buscador de inscripción"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={lookupPhone}
+                    onChange={(e) => setLookupPhone(e.target.value)}
+                    placeholder="Tu WhatsApp (ej: 3105551234)"
+                    className="cloud-input !min-h-[44px] text-sm tabular-nums"
+                  />
+                  <input
+                    type="text"
+                    value={lookupName}
+                    onChange={(e) => setLookupName(e.target.value)}
+                    placeholder="Tu nombre completo"
+                    className="cloud-input !min-h-[44px] text-sm"
+                  />
+                </div>
+
+                {lookupError && (
+                  <p className="text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    {lookupError}
+                  </p>
+                )}
+
+                {lookupNotice && (
+                  <div className="text-xs bg-white border border-sky-200 rounded-xl px-3 py-2.5 space-y-2 text-[#23394d]">
+                    <p>{lookupNotice.message}</p>
+                    {lookupNotice.type === 'confirmed_by_family' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGuestPhone(lookupPhone);
+                          setGuestName(lookupName);
+                          setAttending(true);
+                          setAlreadyRegisteredByFamily(true);
+                          setShowLookupPanel(false);
+                          setStep(3);
+                        }}
+                        className="btn-cloud-secondary !min-h-[38px] text-xs !px-3"
+                      >
+                        Continuar como &ldquo;Ya me anotó un familiar&rdquo;
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={lookupLoading}
+                    onClick={() => runRsvpLookup(lookupPhone, lookupName)}
+                    className="btn-cloud-primary !min-h-[42px] text-xs !px-4"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{lookupLoading ? 'Buscando…' : 'Abrir mi inscripción'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLookupPanel(false);
+                      setLookupError(null);
+                      setLookupNotice(null);
+                    }}
+                    className="btn-cloud-secondary !min-h-[42px] text-xs !px-3"
+                  >
+                    Soy invitado nuevo
+                  </button>
+                </div>
+              </div>
+            )}
 
             {renderFamilyGroupStatusCard()}
 
@@ -1755,6 +2569,8 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                 Cuéntanos si podrás acompañarnos presencialmente y quiénes irán contigo.
               </p>
             </div>
+
+            <EventDateBanner settings={settings} />
 
             {renderFamilyGroupStatusCard()}
 
@@ -2128,13 +2944,71 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
           <div className="space-y-5">
             <div>
               <h2 className="font-storybook text-3xl font-bold text-[#23394d]">
-                Mesa de Regalos (100% opcional)
+                {isEditingExisting
+                  ? 'Cambia o agrega tus regalos'
+                  : 'Mesa de Regalos (100% opcional)'}
               </h2>
               <p className="text-sm text-[#4e677d] mt-1 leading-relaxed">
-                {settings.giftGratitudeNote ||
-                  `Tu presencia y tu cariño son el regalo más grande para ${shortBabyName}. Si deseas sumar un granito de arena —sea cual sea el monto o detalle— lo recibimos con el corazón agradecido; cada gesto es una enorme bendición para nuestra familia.`}
+                {isEditingExisting
+                  ? 'Puedes modificar o quitar tus regalos pendientes y sumar nuevos detalles. Tus regalos ya confirmados por los papás permanecen intactos.'
+                  : settings.giftGratitudeNote ||
+                    `Tu presencia y tu cariño son el regalo más grande para ${shortBabyName}. Si deseas sumar un granito de arena —sea cual sea el monto o detalle— lo recibimos con el corazón agradecido; cada gesto es una enorme bendición para nuestra familia.`}
               </p>
             </div>
+
+            {isEditingExisting && editingRsvp && (
+              <div className="space-y-3">
+                <EventDateBanner settings={settings} />
+
+                <div className="p-4 rounded-2xl bg-sky-50/85 border border-sky-200/80 text-left space-y-1 text-xs sm:text-sm text-[#23394d]">
+                  <p className="font-bold flex flex-wrap items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-[#5a9fd4] shrink-0" />
+                    <span>{editingRsvp.guestName}</span>
+                    {editingRsvp.groupName && (
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-bold text-[#3d7fb4]">
+                        {editingRsvp.groupName}
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs text-[#4e677d]">
+                    Asistencia registrada:{' '}
+                    <strong>
+                      {editingRsvp.alreadyRegisteredByFamily
+                        ? 'Sí asistiré (cupo ya anotado por familiar)'
+                        : editingRsvp.attending
+                          ? `Sí asistiré (${editingRsvp.adultsCount} adulto${editingRsvp.adultsCount === 1 ? '' : 's'}${editingRsvp.childrenCount > 0 ? `, ${editingRsvp.childrenCount} niño${editingRsvp.childrenCount === 1 ? '' : 's'}` : ''})`
+                          : 'No podré asistir'}
+                    </strong>
+                    . Si necesitas cambiar tus cupos o asistencia, avísale a los papás por WhatsApp.
+                  </p>
+                </div>
+
+                {editingRsvp.confirmedContributions.length > 0 && (
+                  <div className="p-4 rounded-2xl bg-emerald-50/90 border border-emerald-300 text-left space-y-2">
+                    <p className="text-xs sm:text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#5e9e88] shrink-0" />
+                      <span>
+                        Aportes ya confirmados por los papás ({editingRsvp.confirmedContributions.length}) — protegidos
+                      </span>
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {editingRsvp.confirmedContributions.map((c) => (
+                        <span
+                          key={c.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-xs font-bold text-emerald-900"
+                        >
+                          <Check className="w-3 h-3 text-[#5e9e88]" />
+                          <span>
+                            {c.giftTitle}
+                            {c.category === 'communal' ? `: ${formatCop(c.amount)}` : ''}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {group?.showGroupGiftActivity && (
               <GroupPoolSection
@@ -2553,10 +3427,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                                   </span>
                                   {group.groupGiftActivity[gift.id].map((c, idx) => (
                                     <span
-                                      key={`${c.firstName}-${idx}`}
+                                      key={`${c.firstName}-${c.familyName ?? ''}-${idx}`}
                                       className="inline-flex items-center px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-[11px] font-bold text-[#23394d]"
                                     >
                                       {c.firstName}
+                                      {c.familyName ? ` (${c.familyName})` : ''}
                                     </span>
                                   ))}
                                 </div>
@@ -2890,8 +3765,27 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               )}
               <div className="space-y-1">
                 <p>• Regalos:</p>
+                {isEditingExisting &&
+                  editingRsvp &&
+                  editingRsvp.confirmedContributions.length > 0 && (
+                    <ul className="pl-4 list-disc space-y-0.5 text-emerald-800">
+                      {editingRsvp.confirmedContributions.map((c) => (
+                        <li key={c.id}>
+                          <strong>{c.giftTitle}</strong>
+                          {c.category === 'communal' ? `: ${formatCop(c.amount)}` : ''}{' '}
+                          (Confirmado por los papás — protegido)
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 {basketSummary.totalCount === 0 ? (
-                  <p className="pl-3">Solo confirmación de asistencia</p>
+                  <p className="pl-3">
+                    {isEditingExisting &&
+                    editingRsvp &&
+                    editingRsvp.confirmedContributions.length > 0
+                      ? 'Sin regalos pendientes adicionales'
+                      : 'Solo confirmación de asistencia'}
+                  </p>
                 ) : (
                   <ul className="pl-4 list-disc space-y-0.5">
                     {basketSummary.communalItems.map((item) => (
@@ -2936,6 +3830,24 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {groupConflict.code === 'DUPLICATE_PHONE' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setGroupConflict(null);
+                    setErrorMsg(null);
+                    setLookupPhone(guestPhone);
+                    setLookupName(guestName);
+                    setShowLookupPanel(true);
+                    await runRsvpLookup(guestPhone, guestName);
+                  }}
+                  className="btn-cloud-primary !min-h-[42px] text-xs !px-4"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  <span>Abrir y editar mi inscripción existente</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -2945,7 +3857,11 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
                   setGroupConflict(null);
                   setErrorMsg(null);
                 }}
-                className="btn-cloud-primary !min-h-[42px] text-xs !px-4"
+                className={
+                  groupConflict.code === 'DUPLICATE_PHONE'
+                    ? 'btn-cloud-secondary !min-h-[42px] text-xs !px-4'
+                    : 'btn-cloud-primary !min-h-[42px] text-xs !px-4'
+                }
               >
                 <UserCheck className="w-4 h-4" />
                 <span>Cambiar a &ldquo;Ya me anotó un familiar&rdquo; (0 cupos)</span>
@@ -2997,7 +3913,7 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
 
         {/* Controles de navegación */}
         <div className="mt-6 pt-5 border-t border-sky-100 flex items-center justify-between gap-3">
-          {step > 1 ? (
+          {step > (isEditingExisting ? 3 : 1) ? (
             <button
               type="button"
               disabled={isTransitioning}
@@ -3030,7 +3946,13 @@ export const RsvpWizard: React.FC<RsvpWizardProps> = ({
               className="btn-cloud-primary text-sm sm:text-base ml-auto"
             >
               <ToyRattleIcon tone="light" className="w-4 h-4 shrink-0" />
-              <span>{submitting ? 'Guardando...' : 'Confirmar mi asistencia'}</span>
+              <span>
+                {submitting
+                  ? 'Guardando...'
+                  : isEditingExisting
+                    ? 'Guardar cambios en mis regalos'
+                    : 'Confirmar mi asistencia'}
+              </span>
               <Sparkles className="w-4 h-4" />
             </button>
           )}

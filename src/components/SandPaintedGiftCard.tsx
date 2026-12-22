@@ -381,10 +381,11 @@ export const SandPaintedGiftCard: React.FC<SandPaintedGiftCardProps> = ({
               </span>
               {groupContributors.map((c, idx) => (
                 <span
-                  key={`${c.firstName}-${idx}`}
+                  key={`${c.firstName}-${c.familyName ?? ''}-${idx}`}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-[11px] font-bold text-[#23394d] tabular-nums"
                 >
-                  {c.firstName}: {formatCop(c.amount)}
+                  {c.firstName}
+                  {c.familyName ? ` (${c.familyName})` : ''}: {formatCop(c.amount)}
                 </span>
               ))}
             </div>

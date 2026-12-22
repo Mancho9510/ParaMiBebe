@@ -14,21 +14,31 @@ export async function generateMetadata({
   const bootstrap = await getBootstrapData(slug);
   const versionParam = encodeURIComponent(bootstrap.settings.updatedAt || '1');
 
+  const superLanding = !bootstrap.group ? bootstrap.superGroupLanding ?? null : null;
+
   const ogImageUrl = bootstrap.group
     ? `/api/og/invitacion?grupo=${encodeURIComponent(bootstrap.group.slug)}&v=${versionParam}`
-    : `/api/og/invitacion?v=${versionParam}`;
+    : superLanding
+      ? `/api/og/invitacion?grupo=${encodeURIComponent(superLanding.slug)}&v=${versionParam}`
+      : `/api/og/invitacion?v=${versionParam}`;
 
   const title = bootstrap.group
     ? `Invitación para ${bootstrap.group.groupName} — ${bootstrap.settings.babyName}`
-    : `Baby Shower — ${bootstrap.settings.babyName}`;
+    : superLanding
+      ? `Invitación para ${superLanding.name} — ${bootstrap.settings.babyName}`
+      : `Baby Shower — ${bootstrap.settings.babyName}`;
 
   const description = bootstrap.group
     ? `${bootstrap.group.customMessage} — Confirma tu asistencia al Baby Shower de ${bootstrap.settings.babyName}.`
-    : `${bootstrap.settings.invitationPhrase} — Confirma tu asistencia al Baby Shower de ${bootstrap.settings.babyName}.`;
+    : superLanding
+      ? `${superLanding.customMessage || bootstrap.settings.invitationPhrase} — Elige tu familia y confirma tu asistencia al Baby Shower de ${bootstrap.settings.babyName}.`
+      : `${bootstrap.settings.invitationPhrase} — Confirma tu asistencia al Baby Shower de ${bootstrap.settings.babyName}.`;
 
   const alt = bootstrap.group
     ? `Invitación especial para ${bootstrap.group.groupName} al Baby Shower de ${bootstrap.settings.babyName}`
-    : `Invitación al Baby Shower de ${bootstrap.settings.babyName}`;
+    : superLanding
+      ? `Invitación especial para ${superLanding.name} al Baby Shower de ${bootstrap.settings.babyName}`
+      : `Invitación al Baby Shower de ${bootstrap.settings.babyName}`;
 
   return {
     title,

@@ -2,9 +2,13 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cloud, Heart, SkipForward, Sparkles } from 'lucide-react';
+import { Cloud, Heart, SkipForward, Sparkles, UserCheck } from 'lucide-react';
 import { getThemeAsset } from '@/lib/theme-assets';
-import type { PublicEventSettings, PublicGroupGreeting } from '@/lib/types';
+import type {
+  PublicEventSettings,
+  PublicGroupGreeting,
+  PublicSuperGroupLanding,
+} from '@/lib/types';
 import { ToyPacifierIcon, ToyRattleIcon } from './BabyToyIcons';
 import { BalloonNameHeading } from './BalloonNameHeading';
 import { CalendarEventCard } from './CalendarEventCard';
@@ -13,12 +17,15 @@ import { StorkStopMotion } from './StorkStopMotion';
 interface StorybookIntroProps {
   settings: PublicEventSettings;
   group: PublicGroupGreeting | null;
+  superGroupLanding?: PublicSuperGroupLanding | null;
+  savedGuestHint?: { firstName: string } | null;
   colorMode: 'light' | 'dark';
   alreadySeen: boolean;
   wishesCount: number;
   onStartConfirm: () => void;
   onSkipToForm: () => void;
   onOpenMural: () => void;
+  onOpenMyRsvp?: () => void;
 }
 
 interface CountdownParts {
@@ -42,12 +49,15 @@ function getCountdown(isoDate: string | null): CountdownParts | null {
 export const StorybookIntro: React.FC<StorybookIntroProps> = ({
   settings,
   group,
+  superGroupLanding = null,
+  savedGuestHint = null,
   colorMode,
   alreadySeen,
   wishesCount,
   onStartConfirm,
   onSkipToForm,
   onOpenMural,
+  onOpenMyRsvp,
 }) => {
   const themeVariant = settings.themeVariant ?? 'boy';
   const [countdown, setCountdown] = useState<CountdownParts | null>(() =>
@@ -160,7 +170,7 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
       </motion.div>
 
       <div className="w-full max-w-2xl mx-auto text-center relative z-10 flex flex-col items-center">
-        {/* Saludo personalizado si viene de un enlace familiar */}
+        {/* Saludo personalizado si viene de un enlace familiar o de un súper grupo */}
         {group && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
@@ -168,9 +178,14 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
             transition={{ duration: 0.85, delay: 3.0, ease: [0.22, 1, 0.36, 1] }}
             className="mb-2 px-4 py-2 rounded-2xl bg-white/85 border border-sky-200/80 shadow-[0_8px_22px_-12px_rgba(35,57,77,0.2)] max-w-lg"
           >
-            <p className="text-xs sm:text-sm font-bold text-[#3d7fb4] flex items-center justify-center gap-1.5">
+            <p className="text-xs sm:text-sm font-bold text-[#3d7fb4] flex flex-wrap items-center justify-center gap-1.5">
               <Heart className="w-3.5 h-3.5 fill-[#5a9fd4]/25 text-[#5a9fd4]" />
               <span>Para: {group.groupName}</span>
+              {group.superGroup && (
+                <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-[#23394d]">
+                  {group.superGroup.name}
+                </span>
+              )}
             </p>
             <p className="text-xs text-[#4e677d] mt-0.5 leading-snug">
               {group.customMessage}
@@ -188,6 +203,29 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
                 {group.maxSeatsPerRsvp === 1 ? 'persona' : 'personas'} por registro
               </p>
             )}
+          </motion.div>
+        )}
+
+        {!group && superGroupLanding && (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.85, delay: 3.0, ease: [0.22, 1, 0.36, 1] }}
+            className="mb-2 px-4 py-2 rounded-2xl bg-white/85 border border-sky-200/80 shadow-[0_8px_22px_-12px_rgba(35,57,77,0.2)] max-w-lg"
+          >
+            <p className="text-xs sm:text-sm font-bold text-[#3d7fb4] flex items-center justify-center gap-1.5">
+              <Heart className="w-3.5 h-3.5 fill-[#5a9fd4]/25 text-[#5a9fd4]" />
+              <span>Para: {superGroupLanding.name}</span>
+            </p>
+            {superGroupLanding.customMessage && (
+              <p className="text-xs text-[#4e677d] mt-0.5 leading-snug">
+                {superGroupLanding.customMessage}
+              </p>
+            )}
+            <p className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-[11px] font-bold text-[#23394d]">
+              {superGroupLanding.families.length}{' '}
+              {superGroupLanding.families.length === 1 ? 'familia reunida' : 'familias reunidas'} · Elige tu familia al entrar
+            </p>
           </motion.div>
         )}
 
@@ -269,12 +307,12 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
           />
         </motion.div>
 
-        {/* Botón protagonista + Saltar siempre accesible */}
+        {/* Botón protagonista + acceso rápido para cambiar o agregar regalos */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.75, delay: 4.1, ease: [0.22, 1, 0.36, 1] }}
-          className="mt-4 md:mt-3.5 flex flex-col items-center gap-1.5 w-full"
+          className="mt-4 md:mt-3.5 flex flex-col items-center gap-2 w-full"
         >
           <button
             type="button"
@@ -282,9 +320,24 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
             className="btn-cloud-primary text-base px-8 py-3 w-full sm:w-auto min-w-[250px]"
           >
             <ToyRattleIcon tone="light" className="w-5 h-5 shrink-0" />
-            <span>Confirmar Asistencia</span>
+            <span>
+              {!group && superGroupLanding
+                ? 'Elegir mi familia y confirmar'
+                : 'Confirmar Asistencia'}
+            </span>
             <Sparkles className="w-4 h-4 shrink-0" />
           </button>
+
+          {savedGuestHint && onOpenMyRsvp && (
+            <button
+              type="button"
+              onClick={onOpenMyRsvp}
+              className="btn-cloud-secondary !min-h-[42px] text-xs sm:text-sm !px-5 border-emerald-300 bg-emerald-50/90 text-emerald-900"
+            >
+              <UserCheck className="w-4 h-4 text-[#5e9e88]" />
+              <span>¡Hola {savedGuestHint.firstName}! Ver o cambiar mis regalos</span>
+            </button>
+          )}
         </motion.div>
 
         <div className="mt-2.5 pb-1 flex flex-wrap items-center justify-center gap-2">
@@ -297,10 +350,21 @@ export const StorybookIntro: React.FC<StorybookIntroProps> = ({
             <SkipForward className="w-3.5 h-3.5" />
             <span>
               {alreadySeen
-                ? 'Ya vi la presentación · Ir directo al formulario'
+                ? 'Ya vi la presentación · Ir directo'
                 : 'Saltar presentación'}
             </span>
           </button>
+
+          {onOpenMyRsvp && !savedGuestHint && (
+            <button
+              type="button"
+              onClick={onOpenMyRsvp}
+              className="min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold text-[#3b6657] hover:text-[#23394d] bg-emerald-50/85 hover:bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <UserCheck className="w-3.5 h-3.5 text-[#5e9e88]" />
+              <span>¿Ya te inscribiste? Cambiar o agregar regalos</span>
+            </button>
+          )}
 
           <button
             type="button"

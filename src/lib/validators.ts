@@ -351,6 +351,7 @@ export const groupInputSchema = z.object({
   maxSeatsPerRsvp: z.number().int().min(1).max(20).optional().default(2),
   showGroupAttendees: z.boolean().optional().default(false),
   showGroupGiftActivity: z.boolean().optional().default(false),
+  superGroupId: z.string().uuid().nullable().optional().default(null),
   members: z.array(groupMemberSchema).max(20).optional().default([]),
   inviteeIds: z.array(z.string().uuid()).max(50).optional(),
 });
@@ -371,9 +372,47 @@ export const groupPatchSchema = z.object({
   maxSeatsPerRsvp: z.number().int().min(1).max(20).optional(),
   showGroupAttendees: z.boolean().optional(),
   showGroupGiftActivity: z.boolean().optional(),
+  superGroupId: z.string().uuid().nullable().optional(),
   members: z.array(groupMemberSchema).max(20).optional(),
   inviteeIds: z.array(z.string().uuid()).max(50).optional(),
   deleteRemovedInviteeIds: z.array(z.string().uuid()).max(50).optional(),
+});
+
+export const superGroupInputSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'El identificador solo puede tener letras minúsculas, números y guiones.')
+    .min(2)
+    .max(60),
+  name: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 100, {
+      message: 'El nombre del súper grupo debe tener entre 2 y 100 caracteres.',
+    }),
+  customMessage: z
+    .string()
+    .max(300)
+    .optional()
+    .default('')
+    .transform(cleanText),
+  shareAttendees: z.boolean().optional().default(true),
+  shareGiftActivity: z.boolean().optional().default(true),
+  groupIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const superGroupPatchSchema = z.object({
+  name: z
+    .string()
+    .transform(cleanText)
+    .refine((v) => v.length >= 2 && v.length <= 100)
+    .optional(),
+  customMessage: z.string().max(300).transform(cleanText).optional(),
+  shareAttendees: z.boolean().optional(),
+  shareGiftActivity: z.boolean().optional(),
+  groupIds: z.array(z.string().uuid()).max(100).optional(),
 });
 
 export const adminRsvpPatchSchema = z.object({
@@ -500,6 +539,7 @@ export const groupPoolCreateSchema = z.object({
     .enum(['nequi_llave', 'in_person', 'envelope', 'buy_directly'])
     .optional()
     .default('nequi_llave'),
+  shareWithSuperGroup: z.boolean().optional().default(true),
 });
 
 export const groupPoolPledgeSchema = z.object({
@@ -537,18 +577,145 @@ export const adminGroupPoolPatchSchema = z.object({
   deletePledgeId: z.string().uuid().optional(),
 });
 
+export const rsvpLookupSchema = z
+  .object({
+    guestToken: z.string().trim().min(10).max(260).optional().nullable(),
+    guestPhone: z
+      .string()
+      .optional()
+      .nullable()
+      .transform((v) => (v ? normalizePhone(v) : null)),
+    guestName: z
+      .string()
+      .max(100)
+      .optional()
+      .nullable()
+      .transform((v) => (v ? cleanText(v) : null)),
+    groupSlug: z
+      .string()
+      .max(80)
+      .optional()
+      .nullable()
+      .transform((v) => (v ? v.trim().toLowerCase() : null)),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.guestToken && (!data.guestPhone || !/^\+?\d{7,15}$/.test(data.guestPhone))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['guestPhone'],
+        message: 'Ingresa un número de WhatsApp válido (7 a 15 dígitos).',
+      });
+    }
+  });
+
+export const rsvpSelfUpdateSchema = z
+  .object({
+    guestToken: z.string().trim().min(10, 'Sesión inválida. Verifica tu WhatsApp nuevamente.').max(260),
+    giftSelections: z.array(giftSelectionItemSchema).max(MAX_GIFT_ITEMS_PER_RSVP).optional().default([]),
+    includeEnvelope: z.boolean().optional().default(false),
+    autoExpandExhaustedIndividual: z.boolean().optional().default(true),
+    overflowAllocations: z
+      .array(
+        z.object({
+          giftId: z.string().uuid(),
+          amount: z.number().int().min(1000).max(50000000),
+        }),
+      )
+      .max(10)
+      .optional()
+      .default([]),
+    overflowToEnvelope: z.number().int().min(0).max(50000000).optional().default(0),
+    deliveryMethod: z
+      .enum(['nequi_llave', 'in_person', 'envelope', 'buy_directly'])
+      .optional()
+      .nullable(),
+    customGiftNote: z
+      .string()
+      .max(300)
+      .optional()
+      .nullable()
+      .transform((v) => (v ? cleanText(v) : null)),
+    dedicationMessage: z
+      .string()
+      .max(500)
+      .optional()
+      .nullable()
+      .transform((v) => (v ? cleanText(v) : null)),
+    publicDisplayAlias: z
+      .string()
+      .max(40)
+      .optional()
+      .nullable()
+      .transform((v) => (v ? cleanText(v) : null)),
+  })
+  .superRefine((data, ctx) => {
+    const seenIds = new Set<string>();
+    let totalItemsCount = 0;
+
+    for (const item of data.giftSelections) {
+      if (seenIds.has(item.giftId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['giftSelections'],
+          message: 'No repitas el mismo regalo dentro de tu canastilla.',
+        });
+        break;
+      }
+      seenIds.add(item.giftId);
+      if (item.category === 'communal') {
+        totalItemsCount += 1;
+        if ((item.amount ?? 0) < 1000) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['giftSelections'],
+            message: 'Cada aporte comunitario debe ser de al menos $1.000 COP.',
+          });
+        }
+      } else {
+        totalItemsCount += Math.max(1, item.quantity ?? 1);
+      }
+    }
+
+    for (const alloc of data.overflowAllocations ?? []) {
+      if (seenIds.has(alloc.giftId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['overflowAllocations'],
+          message: 'No repitas el mismo regalo al distribuir el sobrante.',
+        });
+        break;
+      }
+      seenIds.add(alloc.giftId);
+    }
+
+    if (data.includeEnvelope) totalItemsCount += 1;
+    if (data.customGiftNote?.trim()) totalItemsCount += 1;
+
+    if (totalItemsCount > MAX_GIFT_ITEMS_PER_RSVP) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['giftSelections'],
+        message: `Puedes elegir máximo ${MAX_GIFT_ITEMS_PER_RSVP} regalos o cupos por confirmación.`,
+      });
+    }
+  });
+
 export const adminLoginSchema = z.object({
   password: z.string().min(1, 'Ingresa la contraseña del Panel de Papás.').max(128),
 });
 
 export type RsvpSubmissionInput = z.infer<typeof rsvpSubmissionSchema>;
 export type RsvpDuplicateCheckInput = z.infer<typeof rsvpDuplicateCheckSchema>;
+export type RsvpLookupInput = z.infer<typeof rsvpLookupSchema>;
+export type RsvpSelfUpdateInput = z.infer<typeof rsvpSelfUpdateSchema>;
 export type GiftInput = z.infer<typeof giftInputSchema>;
 export type GiftPatchInput = z.infer<typeof giftPatchSchema>;
 export type SettingsPatchInput = z.infer<typeof settingsPatchSchema>;
 export type GroupMemberInput = z.infer<typeof groupMemberSchema>;
 export type GroupInput = z.infer<typeof groupInputSchema>;
 export type GroupPatchInput = z.infer<typeof groupPatchSchema>;
+export type SuperGroupInput = z.infer<typeof superGroupInputSchema>;
+export type SuperGroupPatchInput = z.infer<typeof superGroupPatchSchema>;
 export type AdminRsvpPatchInput = z.infer<typeof adminRsvpPatchSchema>;
 export type InviteeInput = z.infer<typeof inviteeInputSchema>;
 export type InviteePatchInput = z.infer<typeof inviteePatchSchema>;

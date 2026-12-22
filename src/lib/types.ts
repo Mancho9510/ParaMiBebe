@@ -67,10 +67,23 @@ export interface EventSettings {
   updatedAt: string;
 }
 
+/** Súper Grupo (Súper Familia) que agrupa varias familias nucleares */
+export interface SuperGroup {
+  id: string;
+  eventId?: string;
+  slug: string;
+  name: string;
+  customMessage: string;
+  shareAttendees: boolean;
+  shareGiftActivity: boolean;
+  createdAt: string;
+}
+
 /** Grupo personalizado de invitación */
 export interface InvitationGroup {
   id: string;
   eventId?: string;
+  superGroupId?: string | null;
   slug: string;
   groupName: string;
   customMessage: string;
@@ -179,6 +192,7 @@ export interface InviteeRecord {
 export interface GroupPoolRecord {
   id: string;
   eventId?: string;
+  superGroupId?: string | null;
   groupSlug: string;
   giftId: string | null;
   title: string;
@@ -204,6 +218,7 @@ export interface GroupPoolPledgeRecord {
 
 export interface DatabaseState {
   settings: EventSettings;
+  superGroups: SuperGroup[];
   groups: InvitationGroup[];
   gifts: GiftRecord[];
   rsvps: PrivateRsvp[];
@@ -249,6 +264,7 @@ export interface PublicGroupConfirmedEntry {
 export interface PublicGroupGiftContributor {
   firstName: string;
   amount: number;
+  familyName?: string | null;
   createdAt: string;
 }
 
@@ -262,6 +278,8 @@ export interface PublicGroupPoolPledge {
 
 export interface PublicGroupPool {
   id: string;
+  superGroupId?: string | null;
+  scopeLabel?: string | null;
   groupSlug: string;
   giftId: string | null;
   title: string;
@@ -271,6 +289,39 @@ export interface PublicGroupPool {
   totalAmount: number;
   pledges: PublicGroupPoolPledge[];
   createdAt: string;
+}
+
+export interface PublicSuperGroupFamilySummary {
+  slug: string;
+  groupName: string;
+  customMessage: string;
+  reservedSeats: number;
+  confirmedSeatsCount: number;
+  remainingSeats: number;
+  isOpenGroup: boolean;
+  maxSeatsPerRsvp: number;
+  confirmedFirstNames: string[];
+  memberFirstNames?: string[];
+}
+
+export interface PublicSuperGroupContext {
+  id: string;
+  slug: string;
+  name: string;
+  customMessage: string;
+  shareAttendees: boolean;
+  shareGiftActivity: boolean;
+  siblingFamilies: PublicSuperGroupFamilySummary[];
+}
+
+export interface PublicSuperGroupLanding {
+  id: string;
+  slug: string;
+  name: string;
+  customMessage: string;
+  shareAttendees: boolean;
+  shareGiftActivity: boolean;
+  families: PublicSuperGroupFamilySummary[];
 }
 
 export interface PublicGroupGreeting {
@@ -288,6 +339,47 @@ export interface PublicGroupGreeting {
   confirmedEntries: PublicGroupConfirmedEntry[];
   groupGiftActivity: Record<string, PublicGroupGiftContributor[]>;
   groupPools: PublicGroupPool[];
+  superGroup?: PublicSuperGroupContext | null;
+}
+
+export interface GuestEditableContribution {
+  id: string;
+  giftId: string;
+  giftTitle: string;
+  category: GiftCategory;
+  amount: number;
+  deliveryMethod: DeliveryMethod;
+  status: ContributionStatus;
+  createdAt: string;
+}
+
+export interface GuestEditableRsvp {
+  id: string;
+  guestName: string;
+  attending: boolean;
+  alreadyRegisteredByFamily: boolean;
+  adultsCount: number;
+  childrenCount: number;
+  companionsNotes: string | null;
+  groupSlug: string | null;
+  groupName: string | null;
+  giftMode: GiftMode;
+  includeEnvelope: boolean;
+  customGiftNote: string;
+  dedicationMessage: string;
+  publicDisplayAlias: string;
+  pendingContributions: GuestEditableContribution[];
+  confirmedContributions: GuestEditableContribution[];
+  createdAt: string;
+}
+
+export interface RsvpLookupResult {
+  found: boolean;
+  matchType: 'own_rsvp' | 'confirmed_by_family' | null;
+  requiresNameVerification: boolean;
+  confirmedByFirstName: string | null;
+  guestToken?: string;
+  rsvp?: GuestEditableRsvp;
 }
 
 export interface PublicGift {
@@ -320,6 +412,7 @@ export interface PublicWish {
 export interface PublicBootstrapPayload {
   settings: PublicEventSettings;
   group: PublicGroupGreeting | null;
+  superGroupLanding?: PublicSuperGroupLanding | null;
   gifts: PublicGift[];
   wishes: PublicWish[];
   stats: {
@@ -330,6 +423,7 @@ export interface PublicBootstrapPayload {
 
 export interface AdminDashboardPayload {
   settings: EventSettings;
+  superGroups: SuperGroup[];
   groups: InvitationGroup[];
   gifts: GiftRecord[];
   rsvps: PrivateRsvp[];

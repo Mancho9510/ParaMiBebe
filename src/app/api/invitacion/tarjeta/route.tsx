@@ -43,10 +43,13 @@ export async function GET(request: NextRequest) {
   const overrides = parseStyleOverrides(params);
 
   const bootstrap = await getBootstrapData(grupo);
+  const superLanding = !bootstrap.group ? bootstrap.superGroupLanding ?? null : null;
   const baseOrigin = resolveBaseOrigin(request);
   const inviteUrl = bootstrap.group
     ? `${baseOrigin}/invitacion/${encodeURIComponent(bootstrap.group.slug)}`
-    : baseOrigin;
+    : superLanding
+      ? `${baseOrigin}/invitacion/${encodeURIComponent(superLanding.slug)}`
+      : baseOrigin;
 
   const imageResponse = await renderFullInvitationCard(
     bootstrap,
@@ -56,7 +59,7 @@ export async function GET(request: NextRequest) {
   );
 
   if (download) {
-    const slugPart = (guest || bootstrap.group?.slug || 'invitacion')
+    const slugPart = (guest || bootstrap.group?.slug || superLanding?.slug || 'invitacion')
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, '-')
       .replace(/^-|-$/g, '')

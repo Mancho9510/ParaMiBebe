@@ -7,6 +7,8 @@ export function formatCop(amount: number): string {
   }).format(safe);
 }
 
+export const EVENT_TIME_ZONE = 'America/Bogota';
+
 export function formatEventDate(isoDate: string | null): string | null {
   if (!isoDate) return null;
   const date = new Date(isoDate);
@@ -16,6 +18,7 @@ export function formatEventDate(isoDate: string | null): string | null {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
+    timeZone: EVENT_TIME_ZONE,
   }).format(date);
 }
 

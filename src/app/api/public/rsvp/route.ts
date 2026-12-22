@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
-import { createRsvpWithGift } from '@/lib/db';
+import { createRsvpWithGift, updateGuestRsvpGiftsAndDedication } from '@/lib/db';
 import { getIdempotentResult, setIdempotentResult } from '@/lib/idempotency';
 import { checkRateLimit, getClientIp } from '@/lib/ratelimit';
-import { rsvpSubmissionSchema } from '@/lib/validators';
+import { rsvpSelfUpdateSchema, rsvpSubmissionSchema } from '@/lib/validators';
 
 export async function POST(request: NextRequest) {
   try {
@@ -25,6 +25,7 @@ export async function POST(request: NextRequest) {
         {
           ok: true,
           rsvpId: 'ignored',
+          guestToken: null,
           giftTitle: null,
           allocations: [],
           overflowToEnvelope: 0,
@@ -42,6 +43,7 @@ export async function POST(request: NextRequest) {
     const responsePayload = {
       ok: true as const,
       rsvpId: result.rsvpId,
+      guestToken: result.guestToken,
       giftTitle: result.giftTitle,
       allocations: result.allocations,
       overflowToEnvelope: result.overflowToEnvelope,
@@ -50,6 +52,38 @@ export async function POST(request: NextRequest) {
     setIdempotentResult(parsed.idempotencyKey, responsePayload);
 
     return NextResponse.json(responsePayload, { status: 201 });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const ip = getClientIp(request.headers);
+    const limit = checkRateLimit(`rsvp-update:${ip}`, 15, 60_000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: 'Has enviado varios cambios seguidos. Espera un momento e intenta de nuevo.' },
+        { status: 429 },
+      );
+    }
+
+    const body = await request.json();
+    const parsed = rsvpSelfUpdateSchema.parse(body);
+    const result = await updateGuestRsvpGiftsAndDedication(parsed);
+
+    return NextResponse.json(
+      {
+        ok: true as const,
+        rsvpId: result.rsvpId,
+        giftTitle: result.giftTitle,
+        allocations: result.allocations,
+        overflowToEnvelope: result.overflowToEnvelope,
+        confirmedCount: result.confirmedCount,
+        rsvp: result.rsvp,
+      },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
   } catch (error) {
     return handleApiError(error);
   }

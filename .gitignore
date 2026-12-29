@@ -19,3 +19,8 @@ coverage/
 npm-debug.log*
 next-env.d.ts
 tsconfig.tsbuildinfo
+
+# Obsidian estado local de ventana (mantener docs/atlas versionado)
+docs/atlas/.obsidian/workspace.json
+docs/atlas/.obsidian/workspace-mobile.json
+docs/atlas/.obsidian/graph.json

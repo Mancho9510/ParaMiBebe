@@ -1,0 +1,55 @@
+---
+titulo: "Flujo 02 — Confirmación RSVP y Canastilla Multi-Regalo"
+tipo_nota: flujo
+rol: invitado
+salud: atencion
+friccion: alta
+rutas_principales:
+  - "/invitacion/[slug]"
+  - "/api/public/rsvp/check-duplicate"
+  - "/api/public/rsvp"
+  - "/api/public/calendar"
+actualizado: 2026-12-23
+tags:
+  - atlas/flujo
+---
+
+# Flujo 02 — Confirmación RSVP y Canastilla Multi-Regalo
+
+## Resumen
+Es el flujo crítico de negocio del proyecto. Un invitado completa un asistente de 4 pasos (**Tus datos → Asistencia → Regalo → Dedicatoria**), guarda borrador automático en `sessionStorage`, valida duplicados familiares/teléfono en tiempo real, arma una canastilla multi-regalo y envía una transacción atómica en Supabase (`create_rsvp_multi_gift`).
+
+## Diagrama de recorrido
+
+```mermaid
+flowchart TD
+    A["Paso 1: Nombre y Teléfono"] --> B["POST /api/public/rsvp/check-duplicate"]
+    B --> C{"¿Teléfono duplicado?"}
+    C -->|"Sí"| D["Aviso familiar / elegir Ya me anotó un familiar"]
+    C -->|"No"| E["Paso 2: Asistencia y Cupos"]
+    D --> E
+    E --> F["Validación family-dedup + miembros del grupo"]
+    F --> G["Paso 3: Canastilla Multi-Regalo"]
+    G --> H["Comunitario / Individual / Sobre / Otro / Sin regalo"]
+    H --> I["Paso 4: Dedicatoria + alias público"]
+    I --> J["POST /api/public/rsvp (honeypot + idempotencyKey)"]
+    J --> K["createRsvpWithGift() -> RPC create_rsvp_multi_gift"]
+    K -->|"201 OK"| L["Confirmación + WhatsApp + GET /api/public/calendar"]
+    K -->|"409 / 500"| M["handleApiError (sin telemetría externa)"]
+```
+
+## Paso a paso y mapeo técnico
+
+| Paso | Qué ve el usuario | Archivo / Componente | API / Sistema | Datos / Tabla |
+| --- | --- | --- | --- | --- |
+| 1 | Ingreso de datos + borrador | `src/components/RsvpWizard.tsx` | `POST /api/public/rsvp/check-duplicate` | `rsvps`, `invitation_groups` |
+| 2 | Selección de integrantes/cupos | `src/components/RsvpWizard.tsx` | `src/lib/family-dedup.ts` | `invitation_groups`, `rsvps` |
+| 3 | Selección de regalos | `src/components/SandPaintedGiftCard.tsx` | Estado `communalCart` / `individualCart` | `gifts` |
+| 4 | Envío atómico e idempotente | `src/app/api/public/rsvp/route.ts` | `checkRateLimit`, `getIdempotentResult` | RPC `create_rsvp_multi_gift` → `rsvps`, `gift_contributions` |
+| 5 | Guardar fecha en calendario | `src/components/CalendarEventCard.tsx` | `GET /api/public/calendar` (`.ics`) | `event_settings` |
+
+## Riesgos y hallazgos vinculados
+- [[ERR-001-Idempotencia-y-RateLimit-En-Memoria-Serverless]] — En Vercel serverless, tanto `idempotency.ts` como `ratelimit.ts` viven en memoria por instancia y pueden perder estado en cold starts o escalado.
+- [[ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard]] — `RsvpWizard.tsx` tiene 2,888 líneas en un solo archivo, elevando el riesgo de regresiones en UX.
+- [[ATEC-001-Monolito-db-ts-3674-Lineas]] — La lógica de reserva y fallback local convive en un único archivo de 3,674 líneas.
+- [[AGES-001-Sin-Observabilidad-Errores-Produccion]] — Un fallo 500 durante el envío solo queda en `console.error`.

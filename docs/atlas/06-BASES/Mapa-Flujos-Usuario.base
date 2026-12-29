@@ -1,0 +1,44 @@
+filters:
+  and:
+    - file.inFolder("02-FLUJOS")
+    - 'file.ext == "md"'
+
+formulas:
+  salud_visual: 'if(salud == "critico", "🔴 Crítico", if(salud == "atencion", "🟠 Atención", "🟢 Saludable"))'
+
+properties:
+  note.rol:
+    displayName: "Rol"
+  note.salud:
+    displayName: "Salud"
+  note.friccion:
+    displayName: "Fricción"
+  note.rutas_principales:
+    displayName: "Rutas"
+  note.actualizado:
+    displayName: "Actualizado"
+  formula.salud_visual:
+    displayName: "Estado"
+
+views:
+  - type: table
+    name: "Flujos del Usuario"
+    sort:
+      - property: friccion
+        direction: DESC
+      - property: file.name
+        direction: ASC
+    order:
+      - file.name
+      - rol
+      - formula.salud_visual
+      - friccion
+      - rutas_principales
+      - actualizado
+  - type: cards
+    name: "Tarjetas de Flujos"
+    order:
+      - file.name
+      - rol
+      - formula.salud_visual
+      - friccion

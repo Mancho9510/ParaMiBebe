@@ -1,0 +1,369 @@
+{
+  "nodes": [
+    {
+      "id": "81efa2cb38999d7a",
+      "type": "group",
+      "x": 0,
+      "y": 0,
+      "width": 410,
+      "height": 500,
+      "label": "Camino del Invitado",
+      "color": "5"
+    },
+    {
+      "id": "036d833177503b62",
+      "type": "group",
+      "x": 0,
+      "y": 550,
+      "width": 410,
+      "height": 350,
+      "label": "Gestión Admin (/admin)",
+      "color": "6"
+    },
+    {
+      "id": "4c55ecc7ea1c7aa7",
+      "type": "group",
+      "x": 480,
+      "y": 0,
+      "width": 430,
+      "height": 580,
+      "label": "Arquitectura Interna",
+      "color": "4"
+    },
+    {
+      "id": "86d231e4f7efa26f",
+      "type": "group",
+      "x": 480,
+      "y": 630,
+      "width": 430,
+      "height": 270,
+      "label": "Producción y Tableros",
+      "color": "3"
+    },
+    {
+      "id": "835b613ff891a811",
+      "type": "group",
+      "x": 990,
+      "y": 0,
+      "width": 430,
+      "height": 900,
+      "label": "Errores y Atascos Activos (8 hallazgos)",
+      "color": "1"
+    },
+    {
+      "id": "97b861136796a86e",
+      "type": "file",
+      "x": 30,
+      "y": 45,
+      "width": 350,
+      "height": 125,
+      "color": "4",
+      "file": "02-FLUJOS/Flujo-01-Invitacion-y-Bienvenida.md"
+    },
+    {
+      "id": "9288163027d2901f",
+      "type": "file",
+      "x": 30,
+      "y": 195,
+      "width": 350,
+      "height": 140,
+      "color": "2",
+      "file": "02-FLUJOS/Flujo-02-Confirmacion-RSVP-y-Regalos.md"
+    },
+    {
+      "id": "739fad2d8cf2ded4",
+      "type": "file",
+      "x": 30,
+      "y": 360,
+      "width": 350,
+      "height": 115,
+      "color": "4",
+      "file": "02-FLUJOS/Flujo-03-Vaquitas-Grupales-y-Mural.md"
+    },
+    {
+      "id": "4f5a6dc3c887fd3c",
+      "type": "file",
+      "x": 30,
+      "y": 595,
+      "width": 350,
+      "height": 130,
+      "color": "2",
+      "file": "02-FLUJOS/Flujo-04-Gestion-Panel-Admin.md"
+    },
+    {
+      "id": "bb14b47d69ae3817",
+      "type": "file",
+      "x": 30,
+      "y": 745,
+      "width": 350,
+      "height": 125,
+      "color": "1",
+      "file": "03-ARQUITECTURA/Modulo-Frontend-Panel-Admin.md"
+    },
+    {
+      "id": "309c739ec4691443",
+      "type": "file",
+      "x": 510,
+      "y": 45,
+      "width": 370,
+      "height": 150,
+      "color": "1",
+      "file": "03-ARQUITECTURA/Modulo-Frontend-Experiencia-Publica.md"
+    },
+    {
+      "id": "a3d3001471ca3f61",
+      "type": "file",
+      "x": 510,
+      "y": 220,
+      "width": 370,
+      "height": 160,
+      "color": "3",
+      "file": "03-ARQUITECTURA/Modulo-API-y-Seguridad.md"
+    },
+    {
+      "id": "43f655552f266797",
+      "type": "file",
+      "x": 510,
+      "y": 405,
+      "width": 370,
+      "height": 150,
+      "color": "1",
+      "file": "03-ARQUITECTURA/Modulo-Datos-y-Supabase.md"
+    },
+    {
+      "id": "e7ead4833ca3a4ff",
+      "type": "file",
+      "x": 510,
+      "y": 675,
+      "width": 370,
+      "height": 110,
+      "color": "3",
+      "file": "05-PRODUCCION/00-Observabilidad-y-Telemetria.md"
+    },
+    {
+      "id": "5747a0e952dd53d5",
+      "type": "file",
+      "x": 510,
+      "y": 800,
+      "width": 370,
+      "height": 75,
+      "color": "3",
+      "file": "06-BASES/Tablero-Atascos-y-Errores.base"
+    },
+    {
+      "id": "6aec949a97f33aaf",
+      "type": "file",
+      "x": 1020,
+      "y": 45,
+      "width": 370,
+      "height": 120,
+      "color": "1",
+      "file": "04-DIAGNOSTICO/ERR-001-Idempotencia-y-RateLimit-En-Memoria-Serverless.md"
+    },
+    {
+      "id": "818d25dc41a60d85",
+      "type": "file",
+      "x": 1020,
+      "y": 185,
+      "width": 370,
+      "height": 120,
+      "color": "2",
+      "file": "04-DIAGNOSTICO/ERR-002-Appearance-Override-Efimero-En-Vercel.md"
+    },
+    {
+      "id": "d48eb406ccd07279",
+      "type": "file",
+      "x": 1020,
+      "y": 325,
+      "width": 370,
+      "height": 120,
+      "color": "1",
+      "file": "04-DIAGNOSTICO/ATEC-001-Monolito-db-ts-3674-Lineas.md"
+    },
+    {
+      "id": "8256423ae0178a08",
+      "type": "file",
+      "x": 1020,
+      "y": 465,
+      "width": 370,
+      "height": 120,
+      "color": "1",
+      "file": "04-DIAGNOSTICO/ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard.md"
+    },
+    {
+      "id": "467dc05529560380",
+      "type": "file",
+      "x": 1020,
+      "y": 605,
+      "width": 370,
+      "height": 120,
+      "color": "6",
+      "file": "04-DIAGNOSTICO/AGES-001-Sin-Observabilidad-Errores-Produccion.md"
+    },
+    {
+      "id": "262ec18c765265ee",
+      "type": "file",
+      "x": 1020,
+      "y": 745,
+      "width": 370,
+      "height": 120,
+      "color": "2",
+      "file": "04-DIAGNOSTICO/AUX-002-Render-Lento-Imagenes-OG-y-Tarjeta-QR.md"
+    }
+  ],
+  "edges": [
+    {
+      "id": "965328fdbc2b965c",
+      "fromNode": "97b861136796a86e",
+      "fromSide": "bottom",
+      "toNode": "9288163027d2901f",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "5",
+      "label": "confirmar"
+    },
+    {
+      "id": "c29faf40fcfa0fdf",
+      "fromNode": "9288163027d2901f",
+      "fromSide": "bottom",
+      "toNode": "739fad2d8cf2ded4",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "5",
+      "label": "mural / QR"
+    },
+    {
+      "id": "21c2aa3250c87a12",
+      "fromNode": "97b861136796a86e",
+      "fromSide": "right",
+      "toNode": "309c739ec4691443",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "renderiza"
+    },
+    {
+      "id": "f281be57e8559f46",
+      "fromNode": "9288163027d2901f",
+      "fromSide": "right",
+      "toNode": "a3d3001471ca3f61",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "POST /rsvp"
+    },
+    {
+      "id": "c73af4e79aaa1d93",
+      "fromNode": "739fad2d8cf2ded4",
+      "fromSide": "right",
+      "toNode": "a3d3001471ca3f61",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "pools / tarjeta"
+    },
+    {
+      "id": "ed9dd380e6cd9ab3",
+      "fromNode": "4f5a6dc3c887fd3c",
+      "fromSide": "bottom",
+      "toNode": "bb14b47d69ae3817",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "6 pestañas"
+    },
+    {
+      "id": "852df51c6e1a9de1",
+      "fromNode": "bb14b47d69ae3817",
+      "fromSide": "right",
+      "toNode": "a3d3001471ca3f61",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "/api/admin/*"
+    },
+    {
+      "id": "7691e738ecab7c49",
+      "fromNode": "309c739ec4691443",
+      "fromSide": "bottom",
+      "toNode": "a3d3001471ca3f61",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "HTTP"
+    },
+    {
+      "id": "4be0b23546a3494c",
+      "fromNode": "a3d3001471ca3f61",
+      "fromSide": "bottom",
+      "toNode": "43f655552f266797",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "RPC / service_role"
+    },
+    {
+      "id": "616add3b735caa89",
+      "fromNode": "a3d3001471ca3f61",
+      "fromSide": "bottom",
+      "toNode": "e7ead4833ca3a4ff",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "color": "3",
+      "label": "logs / health"
+    },
+    {
+      "id": "56d4b2a36eaa4755",
+      "fromNode": "a3d3001471ca3f61",
+      "fromSide": "right",
+      "toNode": "6aec949a97f33aaf",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "1",
+      "label": "riesgo"
+    },
+    {
+      "id": "40360fcf8b8a223c",
+      "fromNode": "43f655552f266797",
+      "fromSide": "right",
+      "toNode": "818d25dc41a60d85",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "2",
+      "label": "tmp/mem"
+    },
+    {
+      "id": "4470459910cba5b5",
+      "fromNode": "43f655552f266797",
+      "fromSide": "right",
+      "toNode": "d48eb406ccd07279",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "1",
+      "label": "3,674 líneas"
+    },
+    {
+      "id": "5d9b94a0bd2af9aa",
+      "fromNode": "309c739ec4691443",
+      "fromSide": "right",
+      "toNode": "8256423ae0178a08",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "1",
+      "label": "monolito UI"
+    },
+    {
+      "id": "578f97cda9e9217a",
+      "fromNode": "e7ead4833ca3a4ff",
+      "fromSide": "right",
+      "toNode": "467dc05529560380",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "6",
+      "label": "sin Sentry"
+    },
+    {
+      "id": "caea0fe3fec340af",
+      "fromNode": "a3d3001471ca3f61",
+      "fromSide": "right",
+      "toNode": "262ec18c765265ee",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "color": "2",
+      "label": "2.4–3.3s"
+    }
+  ]
+}

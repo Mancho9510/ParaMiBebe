@@ -1,0 +1,39 @@
+---
+id: "AUX-002"
+titulo: "Renderizado dinámico lento en imágenes OG y tarjeta QR"
+tipo: atasco-ux
+severidad: media
+estado: detectado
+origen: auditoria-codigo
+flujo_afectado: "[[Flujo-03-Vaquitas-Grupales-y-Mural]]"
+modulo: "[[Modulo-API-y-Seguridad]]"
+archivos:
+  - "src/lib/invitation-card-renderer.tsx"
+  - "src/app/api/og/invitacion/route.tsx"
+  - "src/app/api/invitacion/tarjeta/route.tsx"
+impacto_usuario: "Al compartir enlaces por WhatsApp o descargar la tarjeta QR, la primera generación sin caché puede tardar 2–3.5s y arriesgar timeouts en scrapers móviles."
+fecha_detectado: 2026-12-23
+tags:
+  - atlas/hallazgo
+  - atlas/atasco-ux
+---
+
+# AUX-002 — Renderizado dinámico lento en imágenes OG y tarjeta QR
+
+> [!warning] Evidencia medida en Vitest
+> En la ejecución de `npm test` (2026-12-23), los dos renderizados de imagen fueron con diferencia los más pesados del proyecto:
+> - Imagen OpenGraph `1200×630` (`/api/og/invitacion`): **2,404 ms**
+> - Tarjeta vertical con QR `1080×1350` (`/api/invitacion/tarjeta`): **3,273 ms**
+
+## Evidencia en código
+- `src/lib/invitation-card-renderer.tsx` (1,015 líneas)
+- `src/app/api/og/invitacion/route.tsx` (L8–9): `runtime = 'nodejs'`, `dynamic = 'force-dynamic'` (con `Cache-Control: s-maxage=86400`, que ayuda después del primer hit).
+- `src/app/api/invitacion/tarjeta/route.tsx` (L8–9): `runtime = 'nodejs'`, `dynamic = 'force-dynamic'`.
+
+## Solución propuesta
+1. Cachear assets/fuentes leídos del disco en memoria a nivel de módulo dentro de `invitation-card-renderer.tsx` para evitar lecturas repetidas en cada request.
+2. Verificar que `Cache-Control` esté activo también en `/api/invitacion/tarjeta` cuando no sea descarga forzada.
+3. Si se desea, pre-generar o calentar los links OG de los grupos principales antes de enviar la invitación masiva.
+
+## Criterio de verificación
+- Repetir la prueba de renderizado y reducir la latencia de segunda llamada por debajo de 800 ms.

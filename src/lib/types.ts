@@ -131,6 +131,7 @@ export interface PrivateRsvp {
   dedicationMessage: string | null;
   showDedicationPublicly: boolean;
   publicDisplayAlias: string | null;
+  idempotencyKey?: string | null;
   createdAt: string;
 }
 

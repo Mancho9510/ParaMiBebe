@@ -3,14 +3,16 @@ id: "AUX-001"
 titulo: "Error Boundary sin telemetría ni canal de ayuda directa por WhatsApp"
 tipo: atasco-ux
 severidad: media
-estado: detectado
+estado: resuelto
 origen: auditoria-codigo
 flujo_afectado: "[[Flujo-01-Invitacion-y-Bienvenida]]"
 modulo: "[[Modulo-Frontend-Experiencia-Publica]]"
 archivos:
   - "src/app/error.tsx"
+  - "src/lib/error-support.ts"
 impacto_usuario: "Si ocurre un error inesperado, el invitado solo puede reintentar o volver al inicio, sin opción de escribir a los papás ni registro del digest del error."
 fecha_detectado: 2026-12-23
+fecha_resuelto: 2026-12-28
 tags:
   - atlas/hallazgo
   - atlas/atasco-ux
@@ -31,3 +33,11 @@ tags:
 
 ## Criterio de verificación
 - Forzar un error en un componente hijo y comprobar que se registra el error y aparece la vía de soporte.
+
+## Resolución (2026-12-28)
+- **Cambios realizados:**
+  - `src/lib/error-support.ts`: creado helper puro con `DEFAULT_SUPPORT_WHATSAPP`, `buildErrorSupportPayload()`, `reportClientBoundaryError()` (registro estructurado `[Client Error Boundary]` listo para conectar a Sentry/observabilidad en `AGES-001`) y `buildErrorWhatsappSupportUrl()`.
+  - `src/app/error.tsx`: ahora recibe `{ error, reset }`, registra el error estructurado en `useEffect`, consulta silenciosamente `/api/public/bootstrap` para usar `settings.whatsappContact` si está disponible (sin bloquear ni fallar si el backend está caído), muestra el `error.digest` como código de referencia discreto y agrega botón secundario **"Avisar por WhatsApp"**.
+- **Evidencia de verificación:**
+  - `npm run typecheck`: código `0`.
+  - `npm test`: **6 archivos / 47 tests pasando**, incluyendo prueba de telemetría estructurada, generación de URL `wa.me` con/sin digest y render SSR (`renderToStaticMarkup`) de `ErrorPage` con `ERR-TEST-99`.

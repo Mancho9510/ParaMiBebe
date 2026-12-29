@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
 import { ApiError } from './db';
+import { recordErrorEvent } from './observability';
 
-export function handleApiError(error: unknown): NextResponse {
+export function handleApiError(
+  error: unknown,
+  context?: { route?: string; method?: string },
+): NextResponse {
   if (error instanceof ApiError) {
     return NextResponse.json(
       {
@@ -20,7 +24,18 @@ export function handleApiError(error: unknown): NextResponse {
       { status: 400 },
     );
   }
-  console.error('[API Error]', error);
+
+  const errObj = error instanceof Error ? error : null;
+  void recordErrorEvent({
+    source: 'server_api',
+    severity: 'error',
+    errorName: errObj?.name || 'Error',
+    message: errObj?.message || String(error ?? 'Error interno desconocido'),
+    stack: errObj?.stack ?? null,
+    route: context?.route ?? null,
+    context: context?.method ? { method: context.method } : undefined,
+  });
+
   return NextResponse.json(
     { error: 'Ocurrió un error interno. Por favor intenta nuevamente.' },
     { status: 500 },

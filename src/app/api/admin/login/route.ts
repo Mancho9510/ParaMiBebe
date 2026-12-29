@@ -8,7 +8,7 @@ import {
   isSameOriginRequest,
   verifyAdminPassword,
 } from '@/lib/auth';
-import { checkRateLimit, getClientIp } from '@/lib/ratelimit';
+import { checkRateLimitDistributed, getClientIp } from '@/lib/ratelimit';
 import { adminLoginSchema } from '@/lib/validators';
 
 export async function POST(request: NextRequest) {
@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
     }
 
     const ip = getClientIp(request.headers);
-    const limit = checkRateLimit(`admin-login:${ip}`, 10, 60_000);
+    const limit = await checkRateLimitDistributed(`admin-login:${ip}`, 10, 60_000);
     if (!limit.allowed) {
       return NextResponse.json(
         { error: `Demasiados intentos. Espera ${limit.retryAfterSeconds}s antes de reintentar.` },
@@ -54,6 +54,6 @@ export async function POST(request: NextRequest) {
     });
     return response;
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, { route: '/api/admin/login', method: 'POST' });
   }
 }

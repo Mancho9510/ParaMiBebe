@@ -6,12 +6,16 @@ riesgo: alto
 estado: activo
 archivos_clave:
   - "src/lib/db.ts"
+  - "src/lib/db/client.ts"
+  - "src/lib/db/rsvp-service.ts"
+  - "src/lib/db/admin-service.ts"
   - "src/lib/family-dedup.ts"
   - "supabase/migrations/001_baby_shower_schema.sql"
   - "supabase/migrations/006_saas_themes_invitees_privacy_pools.sql"
   - "supabase/migrations/008_multi_gift_rsvp.sql"
-lineas_aprox: 5600
-actualizado: 2026-12-23
+  - "supabase/migrations/010_persistent_idempotency_and_ratelimit.sql"
+lineas_aprox: 6600
+actualizado: 2026-12-28
 tags:
   - atlas/modulo
 ---
@@ -35,7 +39,7 @@ Centraliza todo el acceso a datos (Supabase con `SUPABASE_SERVICE_ROLE_KEY` o fa
 - **RPCs `security definer`:** `create_rsvp_with_allocations` (migración `006`) y `create_rsvp_multi_gift` (migración `008`) con bloqueos `FOR UPDATE` deterministas para evitar carreras en cupos y regalos.
 
 ## Archivos clave
-- `src/lib/db.ts` — **3,674 líneas**: cliente Supabase, fallback JSON local, `appearance-override.json` y todas las operaciones CRUD/negocio.
+- `src/lib/db.ts` (barrel de **44 líneas**) + `src/lib/db/` (**11 módulos**: `client.ts`, `seed.ts`, `local-store.ts`, `mappers.ts`, `public-queries.ts`, `rsvp-service.ts`, `rsvp-self-edit.ts`, `admin-service.ts`, `groups-service.ts`, `invitees-service.ts`, `pools-service.ts`).
 - `src/lib/family-dedup.ts` — **1,219 líneas**: normalización de nombres/teléfonos, detección de conflictos entre miembros y reportes unificados.
 
 ## Hallazgos asociados

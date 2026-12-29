@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import React from 'react';
@@ -37,6 +38,108 @@ interface ThemeImageAssets {
 let cachedFontsPromise: Promise<LoadedFonts> | null = null;
 const cachedAssetsMap = new Map<ThemeVariant, Promise<ThemeImageAssets>>();
 const cachedSpriteMap = new Map<string, Promise<string | null>>();
+
+const MAX_QR_CACHE = 64;
+const cachedQrMap = new Map<string, Promise<string>>();
+
+const PNG_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_RENDERED_PNG_CACHE = 48;
+const renderedPngCache = new Map<string, { buffer: Uint8Array; expiresAt: number }>();
+const inFlightPngRenders = new Map<string, Promise<Uint8Array>>();
+
+export function clearRenderedCardCache(): void {
+  renderedPngCache.clear();
+  inFlightPngRenders.clear();
+  cachedQrMap.clear();
+}
+
+function buildRenderCacheKey(parts: Record<string, unknown>): string {
+  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function getQrDataUri(inviteUrl: string, darkColor: string): Promise<string> {
+  const key = `${darkColor}|${inviteUrl}`;
+  const existing = cachedQrMap.get(key);
+  if (existing) {
+    cachedQrMap.delete(key);
+    cachedQrMap.set(key, existing);
+    return existing;
+  }
+
+  const promise = QRCode.toString(inviteUrl, {
+    type: 'svg',
+    margin: 1,
+    width: 168,
+    color: {
+      dark: darkColor,
+      light: '#ffffff',
+    },
+  })
+    .then((qrSvg) => `data:image/svg+xml;base64,${Buffer.from(qrSvg, 'utf8').toString('base64')}`)
+    .catch((err) => {
+      cachedQrMap.delete(key);
+      throw err;
+    });
+
+  if (cachedQrMap.size >= MAX_QR_CACHE) {
+    const oldestKey = cachedQrMap.keys().next().value;
+    if (oldestKey) cachedQrMap.delete(oldestKey);
+  }
+  cachedQrMap.set(key, promise);
+  return promise;
+}
+
+async function renderCachedPngResponse(
+  cacheKey: string,
+  renderFn: () => Promise<ImageResponse>,
+): Promise<Response> {
+  const now = Date.now();
+  const cached = renderedPngCache.get(cacheKey);
+  if (cached) {
+    if (now < cached.expiresAt) {
+      renderedPngCache.delete(cacheKey);
+      renderedPngCache.set(cacheKey, cached);
+      return new Response(Buffer.from(cached.buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'X-Card-Cache': 'HIT',
+        },
+      });
+    }
+    renderedPngCache.delete(cacheKey);
+  }
+
+  let renderPromise = inFlightPngRenders.get(cacheKey);
+  if (!renderPromise) {
+    renderPromise = (async () => {
+      const imgRes = await renderFn();
+      const buffer = new Uint8Array(await imgRes.arrayBuffer());
+      if (renderedPngCache.size >= MAX_RENDERED_PNG_CACHE) {
+        const oldestKey = renderedPngCache.keys().next().value;
+        if (oldestKey) renderedPngCache.delete(oldestKey);
+      }
+      renderedPngCache.set(cacheKey, {
+        buffer,
+        expiresAt: Date.now() + PNG_CACHE_TTL_MS,
+      });
+      return buffer;
+    })();
+    inFlightPngRenders.set(cacheKey, renderPromise);
+    renderPromise.finally(() => {
+      inFlightPngRenders.delete(cacheKey);
+    });
+  }
+
+  const buffer = await renderPromise;
+  return new Response(Buffer.from(buffer), {
+    status: 200,
+    headers: {
+      'Content-Type': 'image/png',
+      'X-Card-Cache': 'MISS',
+    },
+  });
+}
 
 function loadFonts(): Promise<LoadedFonts> {
   if (!cachedFontsPromise) {
@@ -366,7 +469,7 @@ export async function renderOgInvitationImage(
   bootstrap: PublicBootstrapPayload,
   guestOverride?: string | null,
   overrides?: CardStyleOverrides,
-): Promise<ImageResponse> {
+): Promise<Response> {
   const { settings, group } = bootstrap;
   const theme: ThemeVariant = overrides?.themeVariant ?? settings.themeVariant ?? 'boy';
   const balloonStyle: BalloonStyle =
@@ -375,13 +478,6 @@ export async function renderOgInvitationImage(
     overrides?.fontPreset ?? settings.fontPreset ?? 'fredoka',
   );
   const folder = getAlphabetFolder(balloonStyle);
-
-  const [assets, fonts, spriteMap] = await Promise.all([
-    getThemeOgAssets(theme),
-    loadFonts(),
-    loadSpritesForText(settings.babyName, folder),
-  ]);
-  const palette = getCardPalette(theme);
 
   const superLanding = !group ? bootstrap.superGroupLanding ?? null : null;
   const recipientLabel = guestOverride?.trim()
@@ -411,7 +507,31 @@ export async function renderOgInvitationImage(
   const parentsSize = fitFontSize(parentsLine, 17, 13, 55);
   const badgeSize = fitFontSize(badgeText, 15, 11, 42);
 
-  return new ImageResponse(
+  const cacheKey = buildRenderCacheKey({
+    variant: 'og',
+    theme,
+    balloonStyle,
+    displayFont,
+    badgeText,
+    phrase,
+    babyName: settings.babyName,
+    parentsNames: settings.parentsNames,
+    eventDate: settings.eventDate,
+    eventTimeLabel: settings.eventTimeLabel,
+    locationName: settings.locationName,
+    locationAddress: settings.locationAddress,
+    updatedAt: settings.updatedAt,
+  });
+
+  return renderCachedPngResponse(cacheKey, async () => {
+    const [assets, fonts, spriteMap] = await Promise.all([
+      getThemeOgAssets(theme),
+      loadFonts(),
+      loadSpritesForText(settings.babyName, folder),
+    ]);
+    const palette = getCardPalette(theme);
+
+    return new ImageResponse(
     (
       <div
         style={{
@@ -757,7 +877,8 @@ export async function renderOgInvitationImage(
       height: 630,
       fonts: buildSatoriFonts(fonts),
     },
-  );
+    );
+  });
 }
 
 /**
@@ -769,7 +890,7 @@ export async function renderFullInvitationCard(
   inviteUrl: string,
   guestOverride?: string | null,
   overrides?: CardStyleOverrides,
-): Promise<ImageResponse> {
+): Promise<Response> {
   const { settings, group } = bootstrap;
   const theme: ThemeVariant = overrides?.themeVariant ?? settings.themeVariant ?? 'boy';
   const balloonStyle: BalloonStyle =
@@ -778,24 +899,6 @@ export async function renderFullInvitationCard(
     overrides?.fontPreset ?? settings.fontPreset ?? 'fredoka',
   );
   const folder = getAlphabetFolder(balloonStyle);
-
-  const [assets, fonts, spriteMap] = await Promise.all([
-    getThemeOgAssets(theme),
-    loadFonts(),
-    loadSpritesForText(settings.babyName, folder),
-  ]);
-  const palette = getCardPalette(theme);
-
-  const qrSvg = await QRCode.toString(inviteUrl, {
-    type: 'svg',
-    margin: 1,
-    width: 168,
-    color: {
-      dark: palette.ink,
-      light: '#ffffff',
-    },
-  });
-  const qrDataUri = `data:image/svg+xml;base64,${Buffer.from(qrSvg, 'utf8').toString('base64')}`;
 
   const superLanding = !group ? bootstrap.superGroupLanding ?? null : null;
   const recipientLabel = guestOverride?.trim()
@@ -827,7 +930,35 @@ export async function renderFullInvitationCard(
     'Tu presencia y tu cariño son el regalo más grande para nuestro bebé.';
   const gratitudeSize = fitFontSize(gratitudeNote, 17, 14, 150);
 
-  return new ImageResponse(
+  const cacheKey = buildRenderCacheKey({
+    variant: 'card',
+    theme,
+    balloonStyle,
+    displayFont,
+    inviteUrl,
+    badgeText,
+    phrase,
+    babyName: settings.babyName,
+    parentsNames: settings.parentsNames,
+    eventDate: settings.eventDate,
+    eventTimeLabel: settings.eventTimeLabel,
+    locationName: settings.locationName,
+    locationAddress: settings.locationAddress,
+    nequiNumber: settings.nequiNumber,
+    gratitudeNote,
+    updatedAt: settings.updatedAt,
+  });
+
+  return renderCachedPngResponse(cacheKey, async () => {
+    const palette = getCardPalette(theme);
+    const [assets, fonts, spriteMap, qrDataUri] = await Promise.all([
+      getThemeOgAssets(theme),
+      loadFonts(),
+      loadSpritesForText(settings.babyName, folder),
+      getQrDataUri(inviteUrl, palette.ink),
+    ]);
+
+    return new ImageResponse(
     (
       <div
         style={{
@@ -1297,5 +1428,6 @@ export async function renderFullInvitationCard(
       height: 1350,
       fonts: buildSatoriFonts(fonts),
     },
-  );
+    );
+  });
 }

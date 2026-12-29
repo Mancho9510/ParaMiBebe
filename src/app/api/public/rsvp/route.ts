@@ -2,13 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
 import { createRsvpWithGift, updateGuestRsvpGiftsAndDedication } from '@/lib/db';
 import { getIdempotentResult, setIdempotentResult } from '@/lib/idempotency';
-import { checkRateLimit, getClientIp } from '@/lib/ratelimit';
+import { checkRateLimitDistributed, getClientIp } from '@/lib/ratelimit';
 import { rsvpSelfUpdateSchema, rsvpSubmissionSchema } from '@/lib/validators';
 
 export async function POST(request: NextRequest) {
   try {
     const ip = getClientIp(request.headers);
-    const limit = checkRateLimit(`rsvp:${ip}`, 15, 60_000);
+    const limit = await checkRateLimitDistributed(`rsvp:${ip}`, 15, 60_000);
     if (!limit.allowed) {
       return NextResponse.json(
         { error: 'Has enviado varias confirmaciones seguidas. Espera un momento e intenta de nuevo.' },
@@ -51,16 +51,18 @@ export async function POST(request: NextRequest) {
 
     setIdempotentResult(parsed.idempotencyKey, responsePayload);
 
-    return NextResponse.json(responsePayload, { status: 201 });
+    return NextResponse.json(responsePayload, {
+      status: result.idempotentReplay ? 200 : 201,
+    });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, { route: '/api/public/rsvp', method: 'POST' });
   }
 }
 
 export async function PATCH(request: NextRequest) {
   try {
     const ip = getClientIp(request.headers);
-    const limit = checkRateLimit(`rsvp-update:${ip}`, 15, 60_000);
+    const limit = await checkRateLimitDistributed(`rsvp-update:${ip}`, 15, 60_000);
     if (!limit.allowed) {
       return NextResponse.json(
         { error: 'Has enviado varios cambios seguidos. Espera un momento e intenta de nuevo.' },
@@ -85,6 +87,6 @@ export async function PATCH(request: NextRequest) {
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, { route: '/api/public/rsvp', method: 'PATCH' });
   }
 }

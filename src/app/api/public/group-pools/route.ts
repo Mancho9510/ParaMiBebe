@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api-helpers';
 import { executeGroupPoolAction } from '@/lib/db';
-import { checkRateLimit, getClientIp } from '@/lib/ratelimit';
+import { checkRateLimitDistributed, getClientIp } from '@/lib/ratelimit';
 import { groupPoolActionSchema } from '@/lib/validators';
 
 export async function POST(request: NextRequest) {
   try {
     const ip = getClientIp(request.headers);
-    const limit = checkRateLimit(`group-pool:${ip}`, 20, 60_000);
+    const limit = await checkRateLimitDistributed(`group-pool:${ip}`, 20, 60_000);
     if (!limit.allowed) {
       return NextResponse.json(
         { error: 'Has enviado varias solicitudes seguidas. Espera un momento e intenta de nuevo.' },
@@ -21,6 +21,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ok: true, pool }, { status: 201 });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, { route: '/api/public/group-pools', method: 'POST' });
   }
 }

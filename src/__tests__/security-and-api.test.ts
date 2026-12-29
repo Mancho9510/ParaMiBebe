@@ -2,7 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createSessionToken,
   getAdminPasswordConfig,
@@ -16,8 +18,23 @@ import {
   createRsvpWithGift,
   getAdminDashboard,
   getBootstrapData,
+  updateEventSettings,
   updateRsvpModeration,
 } from '@/lib/db';
+import { handleApiError } from '@/lib/api-helpers';
+import {
+  buildErrorWhatsappSupportUrl,
+  reportClientBoundaryError,
+} from '@/lib/error-support';
+import { clearIdempotencyCache } from '@/lib/idempotency';
+import { clearRenderedCardCache } from '@/lib/invitation-card-renderer';
+import {
+  clearLocalErrorLogs,
+  listRecentErrorLogs,
+  sanitizeTelemetryContext,
+} from '@/lib/observability';
+import { checkRateLimitDistributed, resetRateLimitBuckets } from '@/lib/ratelimit';
+import ErrorPage from '@/app/error';
 import { groupInputSchema, rsvpSubmissionSchema } from '@/lib/validators';
 import robots from '@/app/robots';
 import manifest from '@/app/manifest';
@@ -25,6 +42,8 @@ import { GET as healthGet } from '@/app/api/health/route';
 import { GET as bootstrapGet } from '@/app/api/public/bootstrap/route';
 import { POST as rsvpPost } from '@/app/api/public/rsvp/route';
 import { GET as ogInvitacionGet } from '@/app/api/og/invitacion/route';
+import { GET as tarjetaGet } from '@/app/api/invitacion/tarjeta/route';
+import { POST as clientErrorPost } from '@/app/api/public/client-error/route';
 
 const tmpDir = path.join(os.tmpdir(), `bebe-vitest-${process.pid}`);
 const tmpDbPath = path.join(tmpDir, 'test-db.json');
@@ -685,5 +704,391 @@ describe('Seguridad, Cero Filtración PII y Lógica de Regalos', () => {
     expect(lowerMig).toContain('max_units');
     expect(lowerMig).toContain('nequi_qr_url');
     expect(lowerMig).toContain('to service_role');
+  });
+
+  it('persiste idempotencyKey tras limpiar caché en memoria (cold start), soporta envíos concurrentes y valida migración 010', async () => {
+    const individualGiftId = '11111111-1111-4111-8111-111111111129';
+    const coldStartKey = 'idem-cold-start-err001';
+    const coldStartBody = JSON.stringify({
+      guestName: 'Camila Reintento',
+      guestPhone: '3118889900',
+      attending: true,
+      adultsCount: 1,
+      childrenCount: 0,
+      giftMode: 'individual',
+      selectedGiftId: individualGiftId,
+      idempotencyKey: coldStartKey,
+    });
+
+    const firstRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.99.0.1' },
+        body: coldStartBody,
+      }),
+    );
+    expect(firstRes.status).toBe(201);
+    const firstJson = (await firstRes.json()) as { rsvpId: string; guestToken: string | null };
+    expect(firstJson.rsvpId).toBeTruthy();
+    expect(firstJson.guestToken).toBeTruthy();
+
+    // Simular cold start / reinicio de proceso / otra instancia serverless
+    clearIdempotencyCache();
+
+    const replayRes = await rsvpPost(
+      new NextRequest('http://localhost:3000/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.99.0.2' },
+        body: coldStartBody,
+      }),
+    );
+    expect(replayRes.status).toBe(200);
+    const replayJson = (await replayRes.json()) as { rsvpId: string; guestToken: string | null };
+    expect(replayJson.rsvpId).toBe(firstJson.rsvpId);
+    expect(replayJson.guestToken).toBe(firstJson.guestToken);
+
+    let dashboard = await getAdminDashboard();
+    expect(dashboard.rsvps.filter((r) => r.guestName === 'Camila Reintento')).toHaveLength(1);
+    expect(dashboard.contributions.filter((c) => c.giftId === individualGiftId)).toHaveLength(1);
+
+    // La clave de idempotencia nunca debe exponerse en el payload público
+    const bootstrapSerialized = JSON.stringify(await getBootstrapData());
+    expect(bootstrapSerialized).not.toContain(coldStartKey);
+    expect(bootstrapSerialized).not.toContain('idempotencyKey');
+
+    // Envío concurrente con la misma idempotencyKey en frío
+    clearIdempotencyCache();
+    const raceKey = 'idem-concurrent-err001';
+    const raceBody = JSON.stringify({
+      guestName: 'Mateo Paralelo',
+      guestPhone: '3115556677',
+      attending: true,
+      adultsCount: 2,
+      childrenCount: 0,
+      giftMode: 'envelope',
+      idempotencyKey: raceKey,
+    });
+
+    const [raceA, raceB] = await Promise.all([
+      rsvpPost(
+        new NextRequest('http://localhost:3000/api/public/rsvp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.99.0.3' },
+          body: raceBody,
+        }),
+      ),
+      rsvpPost(
+        new NextRequest('http://localhost:3000/api/public/rsvp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.99.0.4' },
+          body: raceBody,
+        }),
+      ),
+    ]);
+    const raceJsonA = (await raceA.json()) as { rsvpId: string };
+    const raceJsonB = (await raceB.json()) as { rsvpId: string };
+    expect(raceJsonA.rsvpId).toBe(raceJsonB.rsvpId);
+    expect([raceA.status, raceB.status].sort()).toEqual([200, 201]);
+
+    dashboard = await getAdminDashboard();
+    expect(dashboard.rsvps.filter((r) => r.guestName === 'Mateo Paralelo')).toHaveLength(1);
+
+    // Validación de la migración 010 (idempotencia y rate limit distribuido con RLS estricto)
+    const mig010 = await fs.readFile(
+      path.resolve(process.cwd(), 'supabase/migrations/010_persistent_idempotency_and_ratelimit.sql'),
+      'utf8',
+    );
+    const lowerMig010 = mig010.toLowerCase();
+    expect(lowerMig010).toContain('idx_rsvps_idempotency_key_unique');
+    expect(lowerMig010).toContain('pg_advisory_xact_lock');
+    expect(lowerMig010).toContain('api_rate_limits');
+    expect(lowerMig010).toContain('enable row level security');
+    expect(lowerMig010).toContain('check_api_rate_limit');
+    expect(lowerMig010).toContain('from public, anon, authenticated');
+    expect(lowerMig010).toContain('to service_role');
+  });
+
+  it('aplica rate limit distribuido (fallback en memoria cuando Supabase no está configurado)', async () => {
+    resetRateLimitBuckets();
+    const key = 'err001-dist-rl-test';
+    const r1 = await checkRateLimitDistributed(key, 2, 60_000);
+    const r2 = await checkRateLimitDistributed(key, 2, 60_000);
+    const r3 = await checkRateLimitDistributed(key, 2, 60_000);
+
+    expect(r1.allowed).toBe(true);
+    expect(r1.remaining).toBe(1);
+    expect(r2.allowed).toBe(true);
+    expect(r2.remaining).toBe(0);
+    expect(r3.allowed).toBe(false);
+    expect(r3.remaining).toBe(0);
+    expect(r3.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    resetRateLimitBuckets();
+  });
+
+  it('persiste cambios de apariencia en la fuente principal sin crear appearance-override efímero (ERR-002)', async () => {
+    const updated = await updateEventSettings({
+      themeVariant: 'girl',
+      balloonStyle: 'foil_3d',
+      fontPreset: 'baloo2',
+      giftGratitudeNote: 'Gracias de corazón por acompañarnos.',
+    });
+    expect(updated.themeVariant).toBe('girl');
+    expect(updated.balloonStyle).toBe('foil_3d');
+    expect(updated.fontPreset).toBe('baloo2');
+    expect(updated.giftGratitudeNote).toBe('Gracias de corazón por acompañarnos.');
+
+    const bootstrap = await getBootstrapData();
+    expect(bootstrap.settings.themeVariant).toBe('girl');
+    expect(bootstrap.settings.balloonStyle).toBe('foil_3d');
+    expect(bootstrap.settings.fontPreset).toBe('baloo2');
+    expect(bootstrap.settings.giftGratitudeNote).toBe('Gracias de corazón por acompañarnos.');
+
+    // No debe crearse archivo auxiliar .appearance.json
+    await expect(fs.access(`${tmpDbPath}.appearance.json`)).rejects.toThrow();
+
+    const dbAdminSource = await fs.readFile(
+      path.resolve(process.cwd(), 'src/lib/db/admin-service.ts'),
+      'utf8',
+    );
+    const dbBarrelSource = await fs.readFile(
+      path.resolve(process.cwd(), 'src/lib/db.ts'),
+      'utf8',
+    );
+    const dbLocalStoreSource = await fs.readFile(
+      path.resolve(process.cwd(), 'src/lib/db/local-store.ts'),
+      'utf8',
+    );
+    const dbMappersSource = await fs.readFile(
+      path.resolve(process.cwd(), 'src/lib/db/mappers.ts'),
+      'utf8',
+    );
+    for (const src of [dbBarrelSource, dbAdminSource, dbLocalStoreSource, dbMappersSource]) {
+      expect(src).not.toContain('baby-shower-appearance-override.json');
+      expect(src).not.toContain('memoryAppearanceOverride');
+      expect(src).not.toContain('writeAppearanceOverride');
+    }
+    expect(dbAdminSource).toContain('MIGRATION_006_REQUIRED');
+  });
+
+  it('evalúa auth y Supabase en /api/health devolviendo 503 degradado en producción sin variables (ERR-003)', async () => {
+    const devRes = await healthGet();
+    expect(devRes.status).toBe(200);
+    const devJson = (await devRes.json()) as {
+      ok: boolean;
+      status: string;
+      supabaseConfigured: boolean;
+      authConfigured: boolean;
+      dbOk: boolean;
+    };
+    expect(devJson.ok).toBe(true);
+    expect(devJson.status).toBe('ok');
+    expect(devJson.supabaseConfigured).toBe(false);
+    expect(devJson.authConfigured).toBe(true);
+    expect(devJson.dbOk).toBe(true);
+
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_PASSWORD', '');
+    vi.stubEnv('SESSION_SECRET', '');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
+    try {
+      const prodRes = await healthGet();
+      expect(prodRes.status).toBe(503);
+      const raw = await prodRes.text();
+      const prodJson = JSON.parse(raw) as {
+        ok: boolean;
+        status: string;
+        supabaseConfigured: boolean;
+        authConfigured: boolean;
+        dbOk: boolean;
+      };
+      expect(prodJson.ok).toBe(false);
+      expect(prodJson.status).toBe('degraded');
+      expect(prodJson.supabaseConfigured).toBe(false);
+      expect(prodJson.authConfigured).toBe(false);
+      expect(raw).not.toContain('SESSION_SECRET');
+      expect(raw).not.toContain('ADMIN_PASSWORD');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('registra telemetría estructurada y renderiza ayuda por WhatsApp y digest en Error Boundary (AUX-001)', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const sampleError = Object.assign(new Error('Fallo simulado de render'), {
+        digest: 'ERR-TEST-99',
+      });
+      const payload = reportClientBoundaryError(sampleError, '/invitacion/familia-reyes');
+
+      expect(consoleSpy).toHaveBeenCalledWith('[Client Error Boundary]', payload);
+      expect(payload.event).toBe('client_error_boundary');
+      expect(payload.name).toBe('Error');
+      expect(payload.message).toBe('Fallo simulado de render');
+      expect(payload.digest).toBe('ERR-TEST-99');
+      expect(payload.path).toBe('/invitacion/familia-reyes');
+
+      const withDigestUrl = buildErrorWhatsappSupportUrl({
+        phone: '3503443140',
+        digest: 'ERR-TEST-99',
+        pathname: '/invitacion/familia-reyes',
+      });
+      expect(withDigestUrl).toContain('https://wa.me/573503443140?text=');
+      expect(decodeURIComponent(withDigestUrl)).toContain('(Ref: ERR-TEST-99)');
+
+      const withoutDigestUrl = buildErrorWhatsappSupportUrl({
+        phone: '3503443140',
+      });
+      expect(withoutDigestUrl).toContain('https://wa.me/573503443140?text=');
+      expect(decodeURIComponent(withoutDigestUrl)).not.toContain('Ref:');
+
+      const html = renderToStaticMarkup(
+        React.createElement(ErrorPage, {
+          error: sampleError,
+          reset: () => {},
+        }),
+      );
+      expect(html).toContain('ERR-TEST-99');
+      expect(html).toContain('Avisar por WhatsApp');
+      expect(html).toContain('https://wa.me/573503443140');
+      expect(html).toContain('Intentar de nuevo');
+      expect(html).toContain('Volver al inicio');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('cachea PNG renderizados de OG y tarjeta QR para responder la segunda llamada en < 800 ms e invalida al cambiar tema (AUX-002)', async () => {
+    clearRenderedCardCache();
+
+    // 1. OG 1200x630
+    const ogFirst = await ogInvitacionGet(
+      new NextRequest('http://localhost:3000/api/og/invitacion?grupo=familia-reyes'),
+    );
+    expect(ogFirst.status).toBe(200);
+    expect(ogFirst.headers.get('content-type')).toContain('image/png');
+    expect(ogFirst.headers.get('x-card-cache')).toBe('MISS');
+    const ogFirstBuf = Buffer.from(await ogFirst.arrayBuffer());
+    expect(ogFirstBuf.length).toBeGreaterThan(1000);
+
+    const tOgStart = performance.now();
+    const ogSecond = await ogInvitacionGet(
+      new NextRequest('http://localhost:3000/api/og/invitacion?grupo=familia-reyes'),
+    );
+    const ogSecondMs = performance.now() - tOgStart;
+    expect(ogSecond.status).toBe(200);
+    expect(ogSecond.headers.get('content-type')).toContain('image/png');
+    expect(ogSecond.headers.get('x-card-cache')).toBe('HIT');
+    const ogSecondBuf = Buffer.from(await ogSecond.arrayBuffer());
+    expect(ogSecondBuf.length).toBe(ogFirstBuf.length);
+    expect(ogSecondMs).toBeLessThan(800);
+
+    // 2. Tarjeta QR 1080x1350
+    const cardFirst = await tarjetaGet(
+      new NextRequest('http://localhost:3000/api/invitacion/tarjeta?grupo=familia-reyes'),
+    );
+    expect(cardFirst.status).toBe(200);
+    expect(cardFirst.headers.get('content-type')).toContain('image/png');
+    expect(cardFirst.headers.get('cache-control')).toContain('s-maxage=');
+    expect(cardFirst.headers.get('x-card-cache')).toBe('MISS');
+    const cardFirstBuf = Buffer.from(await cardFirst.arrayBuffer());
+    expect(cardFirstBuf.length).toBeGreaterThan(1000);
+
+    const tCardStart = performance.now();
+    const cardSecond = await tarjetaGet(
+      new NextRequest('http://localhost:3000/api/invitacion/tarjeta?grupo=familia-reyes'),
+    );
+    const cardSecondMs = performance.now() - tCardStart;
+    expect(cardSecond.status).toBe(200);
+    expect(cardSecond.headers.get('content-type')).toContain('image/png');
+    expect(cardSecond.headers.get('x-card-cache')).toBe('HIT');
+    const cardSecondBuf = Buffer.from(await cardSecond.arrayBuffer());
+    expect(cardSecondBuf.length).toBe(cardFirstBuf.length);
+    expect(cardSecondMs).toBeLessThan(800);
+
+    // 3. Invalidación automática al cambiar configuración visual desde /admin
+    await updateEventSettings({ themeVariant: 'girl' });
+    const ogAfterThemeChange = await ogInvitacionGet(
+      new NextRequest('http://localhost:3000/api/og/invitacion?grupo=familia-reyes'),
+    );
+    expect(ogAfterThemeChange.status).toBe(200);
+    expect(ogAfterThemeChange.headers.get('x-card-cache')).toBe('MISS');
+    console.info(
+      `[AUX-002] OG 2da llamada: ${ogSecondMs.toFixed(1)} ms | Tarjeta QR 2da llamada: ${cardSecondMs.toFixed(1)} ms`,
+    );
+  }, 25_000);
+
+  it('registra errores de servidor y cliente con stack trace, sanea PII y valida migración 011 (AGES-001)', async () => {
+    clearLocalErrorLogs();
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // 1. Error 500 en servidor: no filtra stack trace al cliente pero queda en observabilidad
+      const serverErr = new Error('Fallo simulado servidor');
+      const serverRes = handleApiError(serverErr, {
+        route: '/api/public/rsvp',
+        method: 'POST',
+      });
+      expect(serverRes.status).toBe(500);
+      const serverBody = await serverRes.text();
+      expect(serverBody).not.toContain('Fallo simulado servidor');
+      expect(serverBody).not.toContain('security-and-api.test.ts');
+      expect(consoleSpy).toHaveBeenCalled();
+
+      // 2. Error reportado desde cliente vía POST /api/public/client-error
+      const clientRes = await clientErrorPost(
+        new NextRequest('http://localhost:3000/api/public/client-error', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.88.0.1' },
+          body: JSON.stringify({
+            name: 'TypeError',
+            message: 'Cannot read properties of undefined',
+            stack: 'TypeError: Cannot read\n    at RsvpWizard.tsx:10:5',
+            digest: 'CLI-ERR-01',
+            path: '/invitacion/familia-reyes',
+          }),
+        }),
+      );
+      expect(clientRes.status).toBe(202);
+
+      const recent = await listRecentErrorLogs(20);
+      const srvLog = recent.logs.find((l) => l.source === 'server_api');
+      const cliLog = recent.logs.find((l) => l.source === 'client_boundary');
+      expect(srvLog?.route).toBe('/api/public/rsvp');
+      expect(srvLog?.stack).toBeTruthy();
+      expect(cliLog?.digest).toBe('CLI-ERR-01');
+      expect(cliLog?.route).toBe('/invitacion/familia-reyes');
+      expect(cliLog?.stack).toContain('RsvpWizard.tsx');
+
+      // 3. Sanitización de contexto evita guardar PII o credenciales
+      const cleanCtx = sanitizeTelemetryContext({
+        guestPhone: '3001112222',
+        password: 'abc',
+        sessionToken: 'xyz',
+        route: '/x',
+        step: 2,
+      });
+      expect(cleanCtx).toEqual({ route: '/x', step: 2 });
+
+      // 4. Endpoint admin protegido con sesión y migración 011 con RLS estricto
+      const adminErrorsSource = await fs.readFile(
+        path.resolve(process.cwd(), 'src/app/api/admin/errors/route.ts'),
+        'utf8',
+      );
+      expect(adminErrorsSource).toContain('isAdminAuthenticated');
+      expect(adminErrorsSource).toContain('unauthorizedResponse');
+
+      const mig011 = await fs.readFile(
+        path.resolve(process.cwd(), 'supabase/migrations/011_error_observability_logs.sql'),
+        'utf8',
+      );
+      const lowerMig011 = mig011.toLowerCase();
+      expect(lowerMig011).toContain('app_error_logs');
+      expect(lowerMig011).toContain('enable row level security');
+      expect(lowerMig011).not.toContain('to anon');
+      expect(lowerMig011).not.toContain('create policy');
+    } finally {
+      clearLocalErrorLogs();
+      vi.restoreAllMocks();
+    }
   });
 });

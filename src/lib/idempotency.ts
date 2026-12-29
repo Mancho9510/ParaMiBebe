@@ -3,6 +3,7 @@ import type { CommunalAllocationResult } from './types';
 export interface RsvpIdempotentResponse {
   ok: true;
   rsvpId: string;
+  guestToken: string | null;
   giftTitle: string | null;
   allocations: CommunalAllocationResult[];
   overflowToEnvelope: number;
@@ -61,4 +62,8 @@ export function setIdempotentResult(
     expiresAt: now + TTL_MS,
     payload,
   });
+}
+
+export function clearIdempotencyCache(): void {
+  cache.clear();
 }

@@ -3,12 +3,12 @@ titulo: "Flujo 01 — Invitación y Bienvenida"
 tipo_nota: flujo
 rol: invitado
 salud: saludable
-friccion: media
+friccion: baja
 rutas_principales:
   - "/"
   - "/invitacion/[slug]"
   - "/i/[slug]"
-actualizado: 2026-12-23
+actualizado: 2026-12-28
 tags:
   - atlas/flujo
 ---
@@ -44,6 +44,6 @@ flowchart TD
 | 5 | Refresco de cupos/regalos en vivo | `BabyShowerExperience.tsx` | `GET /api/public/bootstrap` | Vía `service_role` sanitizado |
 
 ## Riesgos y hallazgos vinculados
-- [[AUX-002-Render-Lento-Imagenes-OG-y-Tarjeta-QR]] — El renderizado dinámico de imágenes OG tarda ~2.4s en prueba; si WhatsApp/crawler no encuentra caché tibia puede tardar la vista previa.
-- [[ERR-002-Appearance-Override-Efimero-En-Vercel]] — Ajustes de apariencia guardados en archivo temporal podrían no persistir en Vercel.
-- [[AUX-001-ErrorBoundary-Sin-Telemetria-Ni-Ayuda-WhatsApp]] — Si falla el render SSR/cliente, el invitado no tiene botón de WhatsApp para pedir ayuda.
+- [[AUX-002-Render-Lento-Imagenes-OG-y-Tarjeta-QR]] — ✅ Resuelto (2026-12-28): caché LRU de PNG/QR y deduplicación en vuelo (`2.4 ms` OG en 2da llamada).
+- [[ERR-002-Appearance-Override-Efimero-En-Vercel]] — ✅ Resuelto (2026-12-28): eliminado override en `os.tmpdir()`/RAM; `event_settings` en Supabase es única fuente de verdad.
+- [[AUX-001-ErrorBoundary-Sin-Telemetria-Ni-Ayuda-WhatsApp]] — ✅ Resuelto (2026-12-28): `src/app/error.tsx` reporta `stack`/`digest` y ofrece botón directo **"Avisar por WhatsApp"**.

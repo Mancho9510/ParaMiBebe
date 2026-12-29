@@ -2,7 +2,7 @@
 titulo: "Atlas — Para Mi Bebé (Baby Shower)"
 proyecto_id: paramibebe
 tipo_proyecto: web-next
-actualizado: 2026-12-23
+actualizado: 2026-12-28
 tags:
   - atlas/index
 ---
@@ -11,8 +11,16 @@ tags:
 
 > [!info] Radiografía rápida del proyecto (auditada en código)
 > - **Stack:** Next.js 15.5, React 19, TypeScript, Tailwind CSS v4, Supabase (PostgreSQL + RLS), Zod, Framer Motion, jsPDF, QRCode, Vitest.
-> - **Tamaño real:** 75 archivos en `src/`, 22 API Route Handlers, 8 migraciones SQL (`001`–`008`), 5 suites / **39 tests pasando (Vitest)**.
-> - **Estado de producción:** En producción. Sin proveedor externo de errores (Sentry/alertas) conectado todavía.
+> - **Tamaño real:** 126 archivos en `src/`, 27 API Route Handlers, 11 migraciones SQL (`001`–`011`), 6 suites / **49 tests pasando (Vitest)**, `npm run build` OK (`15/15` páginas).
+> - **Estado de hallazgos:** **8/8 resueltos (0 abiertos)** — proyecto en estado `saludable`.
+> - **Observabilidad:** logs JSON estructurados + tabla `public.app_error_logs` (migración `011`) + `GET /api/admin/errors` + `GET /api/health` real + webhook opcional `ALERT_WEBHOOK_URL`.
+
+## Qué nos falta (Checklist operativo)
+- [x] Ejecutar migración `supabase/migrations/011_error_observability_logs.sql` en el SQL Editor de Supabase.
+- [x] Hacer `git commit` + push / deploy a Vercel con las mejoras de `ERR-001`–`003`, `AUX-001`–`002`, `AGES-001` y `ATEC-001`–`002`.
+- [x] Verificar en producción `GET /api/health` (`200`, `status: "ok"`, `supabaseConfigured: true`, `authConfigured: true`, `dbOk: true`).
+- [ ] *(Opcional)* Configurar `ALERT_WEBHOOK_URL` en Vercel (Slack/Discord/n8n) para alertas en tiempo real.
+- [ ] Probar 1 enlace personalizado en WhatsApp (calentar caché OG) y 1 RSVP real de prueba (verificar en `/admin` y eliminarlo).
 
 ## Navegación principal
 - 🎨 [[01-MAPA-SISTEMA.canvas|Mapa Visual del Sistema (Canvas)]]

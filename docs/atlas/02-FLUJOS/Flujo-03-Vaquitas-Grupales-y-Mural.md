@@ -7,7 +7,7 @@ friccion: baja
 rutas_principales:
   - "/api/public/group-pools"
   - "/api/invitacion/tarjeta"
-actualizado: 2026-12-23
+actualizado: 2026-12-28
 tags:
   - atlas/flujo
 ---
@@ -42,5 +42,5 @@ flowchart TD
 | 4 | Descargar tarjeta vertical QR | `src/app/api/invitacion/tarjeta/route.tsx` | `renderFullInvitationCard()` | `event_settings`, `invitation_groups` |
 
 ## Riesgos y hallazgos vinculados
-- [[AUX-002-Render-Lento-Imagenes-OG-y-Tarjeta-QR]] — Renderizar la tarjeta 1080×1350 con QR tarda ~3.3s en pruebas locales; conviene vigilar latencia/timeouts y caché en producción.
-- [[ERR-001-Idempotencia-y-RateLimit-En-Memoria-Serverless]] — El rate limit de `group-pools` también reside en memoria.
+- [[AUX-002-Render-Lento-Imagenes-OG-y-Tarjeta-QR]] — ✅ Resuelto (2026-12-28): caché LRU de PNG y QR SVG en memoria (`1.9 ms` en 2da llamada) + `Cache-Control`.
+- [[ERR-001-Idempotencia-y-RateLimit-En-Memoria-Serverless]] — ✅ Resuelto (2026-12-28): `group-pools` usa `checkRateLimitDistributed` respaldado en Supabase (migración `010` aplicada).

@@ -1,35 +1,27 @@
 filters:
   and:
     - file.inFolder("03-ARQUITECTURA")
-    - 'file.ext == "md"'
-
+    - file.ext == "md"
 formulas:
-  riesgo_visual: 'if(riesgo == "alto", "🔴 Alto", if(riesgo == "medio", "🟡 Medio", "🟢 Bajo"))'
-
+  riesgo_visual: if(riesgo == "alto", "🔴 Alto", if(riesgo == "medio", "🟡 Medio", "🟢 Bajo"))
 properties:
   note.capa:
-    displayName: "Capa"
+    displayName: Capa
   note.riesgo:
-    displayName: "Riesgo"
+    displayName: Riesgo
   note.estado:
-    displayName: "Estado"
+    displayName: Estado
   note.lineas_aprox:
-    displayName: "Líneas aprox."
+    displayName: Líneas aprox.
   note.archivos_clave:
-    displayName: "Archivos clave"
+    displayName: Archivos clave
   note.actualizado:
-    displayName: "Actualizado"
+    displayName: Actualizado
   formula.riesgo_visual:
-    displayName: "Nivel de riesgo"
-
+    displayName: Nivel de riesgo
 views:
   - type: table
-    name: "Módulos"
-    sort:
-      - property: lineas_aprox
-        direction: DESC
-      - property: file.name
-        direction: ASC
+    name: Módulos
     order:
       - file.name
       - capa
@@ -38,3 +30,8 @@ views:
       - lineas_aprox
       - archivos_clave
       - actualizado
+    sort:
+      - property: lineas_aprox
+        direction: DESC
+      - property: file.name
+        direction: ASC

@@ -31,6 +31,6 @@ Renderiza la invitación animada (modo día/noche, variantes `boy`/`girl`, músi
 - `src/lib/mural-pdf.ts` — **281 líneas**: generación PDF apaisado con `jsPDF` en navegador.
 - `src/components/StorybookIntro.tsx`, `LullabyPlayer.tsx`, `CloudWishesMural.tsx`, `GroupPoolSection.tsx`, `CalendarEventCard.tsx`, `CloudTransition.tsx`.
 
-## Hallazgos asociados
-- [[ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard]]
-- [[AUX-001-ErrorBoundary-Sin-Telemetria-Ni-Ayuda-WhatsApp]]
+## Hallazgos asociados (todos resueltos)
+- [[ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard]] *(resuelto)*
+- [[AUX-001-ErrorBoundary-Sin-Telemetria-Ni-Ayuda-WhatsApp]] *(resuelto)*

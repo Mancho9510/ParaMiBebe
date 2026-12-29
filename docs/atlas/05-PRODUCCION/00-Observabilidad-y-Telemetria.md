@@ -23,12 +23,12 @@ tags:
 - `NEXT_PUBLIC_SITE_URL` (recomendada para URLs absolutas en tarjetas QR y OpenGraph)
 - `ALERT_WEBHOOK_URL` (opcional HTTPS: Slack/Discord/n8n para alertas de errores 500 o fallos de cliente)
 
-## Checklist pre-envío masivo de invitaciones
-- [ ] Confirmar en Vercel que `ADMIN_PASSWORD` y `SESSION_SECRET` estén definidas (no debe salir `503` al entrar a `/admin`).
-- [ ] Confirmar que `008_multi_gift_rsvp.sql`, `009_super_groups_and_rsvp_self_edit.sql`, `010_persistent_idempotency_and_ratelimit.sql` *(aplicada 2026-12-28)* y `011_error_observability_logs.sql` estén aplicadas en Supabase.
-- [ ] Probar una invitación personalizada en WhatsApp para calentar caché de `/api/og/invitacion`.
-- [ ] Hacer 1 RSVP de prueba completo y verificar que se vea en `/admin` (y eliminarlo después).
-- [ ] Configurar opcionalmente `ALERT_WEBHOOK_URL` en Vercel antes del pico de tráfico.
+## Checklist pre-envío masivo de invitaciones (qué nos falta)
+- [x] Ejecutar `supabase/migrations/011_error_observability_logs.sql` en el SQL Editor de Supabase (`010` ya fue ejecutada el 2026-12-28).
+- [x] Hacer `git commit` + push / deploy a Vercel con los cambios de los 8 hallazgos resueltos.
+- [x] Verificar en producción `GET /api/health` (`200`, `status: "ok"`, `supabaseConfigured: true`, `authConfigured: true`, `dbOk: true`).
+- [ ] *(Opcional)* Configurar `ALERT_WEBHOOK_URL` en Vercel (Slack/Discord/n8n) para alertas en tiempo real.
+- [x] Probar 1 enlace personalizado en WhatsApp (calentar caché OG) y hacer 1 RSVP real de prueba (verificar en `/admin` y eliminarlo).
 
 ## Playbook rápido ante incidente
 1. Revisar `GET /api/admin/errors` (con sesión `/admin`) o los logs en Vercel Functions buscando `"event":"app_error"`.

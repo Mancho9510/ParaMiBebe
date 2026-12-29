@@ -29,6 +29,6 @@ Proporciona la interfaz privada de administración de los papás en `/admin` con
 - `src/app/admin/page.tsx` — **27 líneas**: SSR autenticado con `isAdminAuthenticated()`.
 - `src/lib/message-dispatcher.ts`: armado de mensajes personalizados y recordatorios.
 
-## Hallazgos asociados
-- [[ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard]]
-- [[ERR-002-Appearance-Override-Efimero-En-Vercel]]
+## Hallazgos asociados (todos resueltos)
+- [[ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard]] *(resuelto)*
+- [[ERR-002-Appearance-Override-Efimero-En-Vercel]] *(resuelto)*

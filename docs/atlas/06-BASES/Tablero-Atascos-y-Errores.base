@@ -1,37 +1,34 @@
 filters:
   and:
     - file.inFolder("04-DIAGNOSTICO")
-    - 'file.ext == "md"'
-
+    - file.ext == "md"
 formulas:
-  icono_tipo: 'if(tipo == "error", "🔴 Error", if(tipo == "atasco-ux", "🟠 Atasco UX", if(tipo == "atasco-tecnico", "🟡 Atasco Técnico", "🟣 Atasco Gestión")))'
-  prioridad_orden: 'if(severidad == "critica", "1-Crítica", if(severidad == "alta", "2-Alta", if(severidad == "media", "3-Media", "4-Baja")))'
-
+  icono_tipo: if(tipo == "error", "🔴 Error", if(tipo == "atasco-ux", "🟠 Atasco UX", if(tipo == "atasco-tecnico", "🟡 Atasco Técnico", "🟣 Atasco Gestión")))
+  prioridad_orden: if(severidad == "critica", "1-Crítica", if(severidad == "alta", "2-Alta", if(severidad == "media", "3-Media", "4-Baja")))
 properties:
   note.tipo:
-    displayName: "Tipo"
+    displayName: Tipo
   note.severidad:
-    displayName: "Severidad"
+    displayName: Severidad
   note.estado:
-    displayName: "Estado"
+    displayName: Estado
   note.origen:
-    displayName: "Origen"
+    displayName: Origen
   note.flujo_afectado:
-    displayName: "Flujo afectado"
+    displayName: Flujo afectado
   note.impacto_usuario:
-    displayName: "Impacto usuario"
+    displayName: Impacto usuario
   note.fecha_detectado:
-    displayName: "Detectado"
+    displayName: Detectado
   formula.icono_tipo:
-    displayName: "Categoría"
+    displayName: Categoría
   formula.prioridad_orden:
-    displayName: "Prioridad"
-
+    displayName: Prioridad
 views:
   - type: kanban
-    name: "Kanban por Estado"
+    name: Kanban por Estado
     groupBy:
-      property: note.estado
+      property: estado
       direction: ASC
     groupOrder:
       - detectado
@@ -45,15 +42,10 @@ views:
       - formula.prioridad_orden
       - flujo_afectado
   - type: table
-    name: "Abiertos por Severidad"
+    name: Abiertos por Severidad
     filters:
       and:
-        - 'estado != "resuelto"'
-    sort:
-      - property: formula.prioridad_orden
-        direction: ASC
-      - property: file.name
-        direction: ASC
+        - estado != "resuelto"
     order:
       - file.name
       - formula.icono_tipo
@@ -63,10 +55,15 @@ views:
       - flujo_afectado
       - impacto_usuario
       - fecha_detectado
+    sort:
+      - property: formula.prioridad_orden
+        direction: ASC
+      - property: file.name
+        direction: ASC
   - type: table
-    name: "Por Tipo de Atasco"
+    name: Por Tipo de Atasco
     groupBy:
-      property: note.tipo
+      property: tipo
       direction: ASC
     order:
       - file.name

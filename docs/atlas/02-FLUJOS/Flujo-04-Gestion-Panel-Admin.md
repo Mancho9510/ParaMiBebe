@@ -2,17 +2,19 @@
 titulo: "Flujo 04 — Gestión en Panel de Papás (/admin)"
 tipo_nota: flujo
 rol: admin
-salud: atencion
-friccion: media
+salud: saludable
+friccion: baja
 rutas_principales:
   - "/admin"
   - "/api/admin/login"
   - "/api/admin/dashboard"
+  - "/api/admin/errors"
   - "/api/admin/invitees"
   - "/api/admin/gifts"
   - "/api/admin/groups"
+  - "/api/admin/super-groups"
   - "/api/admin/settings"
-actualizado: 2026-12-23
+actualizado: 2026-12-28
 tags:
   - atlas/flujo
 ---
@@ -44,10 +46,10 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | 1 | Acceso y verificación de sesión | `src/app/admin/page.tsx` | `src/lib/auth.ts` | Cookie HMAC |
 | 2 | Login seguro (anti-CSRF y timing-safe) | `src/app/api/admin/login/route.ts` | `checkRateLimit('admin-login:ip')` | `ADMIN_PASSWORD`, `SESSION_SECRET` |
-| 3 | Tablero principal (6 pestañas) | `src/components/AdminDashboard.tsx` | `/api/admin/dashboard`, `gifts`, `groups`, `rsvps`, `contributions`, `settings`, `group-pools` | Todas las tablas con `service_role` |
-| 4 | Lista preliminar y envíos WhatsApp | `src/components/AdminInviteesTab.tsx` | `/api/admin/invitees`, `src/lib/message-dispatcher.ts` | `invitees`, `invitation_groups` |
+| 3 | Tablero principal (6 pestañas) | `src/components/AdminDashboard.tsx` + `src/components/admin/` | `/api/admin/dashboard`, `errors`, `gifts`, `groups`, `super-groups`, `rsvps`, `contributions`, `settings`, `group-pools` | Todas las tablas con `service_role` |
+| 4 | Lista preliminar y envíos WhatsApp | `src/components/AdminInviteesTab.tsx` + `src/components/admin/invitees/` | `/api/admin/invitees`, `src/lib/message-dispatcher.ts` | `invitees`, `invitation_groups` |
 
 ## Riesgos y hallazgos vinculados
-- [[ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard]] — `AdminDashboard.tsx` (3,261 líneas) y `AdminInviteesTab.tsx` (1,777 líneas) concentran estado, formularios y vistas en dos monolitos de UI.
-- [[ERR-002-Appearance-Override-Efimero-En-Vercel]] — Overrides de apariencia guardados en archivo local/tmp pueden divergir entre instancias en Vercel.
-- [[ERR-003-Healthcheck-No-Valida-Supabase-Ni-Auth]] — El healthcheck no alerta si `SESSION_SECRET` o `ADMIN_PASSWORD` quedaron mal configurados en producción.
+- [[ATEC-002-Componentes-Gigantes-RsvpWizard-y-AdminDashboard]] — ✅ Resuelto (2026-12-28): `AdminDashboard.tsx` (263 líneas) y `AdminInviteesTab.tsx` (86 líneas) modularizados en `src/components/admin/` y `src/components/admin/invitees/`.
+- [[ERR-002-Appearance-Override-Efimero-En-Vercel]] — ✅ Resuelto (2026-12-28): eliminado fallback efímero en `os.tmpdir()`/RAM; `event_settings` en Supabase es única fuente de verdad.
+- [[ERR-003-Healthcheck-No-Valida-Supabase-Ni-Auth]] — ✅ Resuelto (2026-12-28): `GET /api/health` valida Supabase y auth y devuelve `503 degraded` si falta configuración.

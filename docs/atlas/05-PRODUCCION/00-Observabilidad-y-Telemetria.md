@@ -2,7 +2,7 @@
 titulo: "Observabilidad y Producción — Para Mi Bebé"
 tipo_nota: produccion
 entorno: produccion
-actualizado: 2026-12-28
+actualizado: 2026-12-29
 tags:
   - atlas/produccion
 ---

@@ -2,7 +2,7 @@
 titulo: "Atlas — Para Mi Bebé (Baby Shower)"
 proyecto_id: paramibebe
 tipo_proyecto: web-next
-actualizado: 2026-12-28
+actualizado: 2026-12-29
 tags:
   - atlas/index
 ---

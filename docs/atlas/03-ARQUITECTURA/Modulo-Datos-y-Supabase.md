@@ -17,7 +17,7 @@ archivos_clave:
   - "supabase/migrations/010_persistent_idempotency_and_ratelimit.sql"
   - "supabase/migrations/011_error_observability_logs.sql"
 lineas_aprox: 6800
-actualizado: 2026-12-28
+actualizado: 2026-12-29
 tags:
   - atlas/modulo
 ---
@@ -40,7 +40,7 @@ Centraliza todo el acceso a datos (Supabase con `SUPABASE_SERVICE_ROLE_KEY` o fa
   9. `group_pools`
   10. `group_pool_pledges`
   11. `api_rate_limits` (migración `010`, aplicada)
-  12. `app_error_logs` (migración `011`, pendiente ejecutar en Supabase)
+  12. `app_error_logs` (migración `011`, aplicada)
 - **RPCs `security definer`:** `create_rsvp_with_allocations` (`006`/`010`), `create_rsvp_multi_gift` (`008`/`010`), `update_rsvp_gifts_and_dedication` (`009`) y `check_api_rate_limit` (`010`).
 
 ## Archivos clave

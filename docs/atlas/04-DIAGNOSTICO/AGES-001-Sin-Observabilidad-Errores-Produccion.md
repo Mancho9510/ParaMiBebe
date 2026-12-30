@@ -52,4 +52,4 @@ tags:
 - **Evidencia de verificación:**
   - `npm run typecheck`: código `0`.
   - `npm test`: **6 archivos / 49 tests pasando**, verificando captura de stack trace en `server_api` y `client_boundary`, sanitización de PII, protección admin en `/api/admin/errors` y RLS estricto de migración `011`.
-- **Acción pendiente en producción:** ejecutar `supabase/migrations/011_error_observability_logs.sql` en el SQL Editor de Supabase (y opcionalmente configurar `ALERT_WEBHOOK_URL` en Vercel para alertas en Slack/Discord/n8n).
+- **Migración en producción:** `supabase/migrations/011_error_observability_logs.sql` aplicada en Supabase y cambios subidos (2026-12-29); opcional configurar `ALERT_WEBHOOK_URL` en Vercel.
